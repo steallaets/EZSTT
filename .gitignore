@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.venv-export/
+engine/.venv/
+engine/dist/
+engine/build/
+
+# user/app data
+/config.json
+models/
+.ov_cache/
+*.log
+
+# Tauri / frontend
+src-tauri/target/
+src-tauri/binaries/
+src-tauri/gen/
+node_modules/
+ui/dist/

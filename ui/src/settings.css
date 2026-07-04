@@ -1,0 +1,917 @@
+html,
+body {
+  background: var(--bg);
+  font-size: 15px;
+  line-height: 24px;
+  height: 100%;
+  overflow: hidden;
+  user-select: none;
+  cursor: default;
+}
+
+input,
+textarea {
+  user-select: text;
+  cursor: text;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.35);
+  border-radius: 10px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 128, 0.55);
+  background-clip: content-box;
+}
+
+/* ---- app shell ------------------------------------------------------------ */
+
+.app {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.content {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  padding: 20px 24px;
+  overflow-y: auto; /* safety valve; panels are sized to fit without it */
+}
+
+/* ---- sidebar ---------------------------------------------------------------- */
+
+.sidebar {
+  width: 168px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  padding: 0 8px;
+  border-right: 1px solid var(--border);
+}
+
+.wordmark {
+  margin: 18px 8px 14px;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0.2px;
+  color: var(--accent);
+}
+
+.wordmark .app-icon {
+  display: block;
+  width: 36px;
+  height: 36px;
+  margin-bottom: 8px;
+  color: var(--text);
+}
+
+.sidebar .divider {
+  height: 1px;
+  margin: 0 8px 8px;
+  background: var(--border);
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px;
+  margin-bottom: 4px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  opacity: 0.85;
+  cursor: pointer;
+  transition: background 120ms, opacity 120ms;
+}
+
+.tab svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+
+.tab:hover {
+  background: var(--hover-bg);
+  opacity: 1;
+}
+
+.tab.active {
+  background: var(--accent-strong);
+  color: var(--on-accent);
+  opacity: 1;
+}
+
+/* ---- panels & groups -------------------------------------------------------- */
+
+.panel {
+  display: none;
+  max-width: 640px;
+  margin: 0 auto;
+}
+
+.panel.active {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.section h2 {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  padding: 0 16px;
+}
+
+.group {
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 48px;
+  padding: 8px 16px;
+}
+
+.row + .row {
+  border-top: 1px solid var(--border);
+}
+
+.row > label {
+  font-size: 14px;
+  font-weight: 500;
+  flex: none;
+}
+
+.control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.row.stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding-bottom: 12px;
+}
+
+.row.stack .control {
+  display: block;
+}
+
+.hint {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.muted {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* ---- dictation test box (Output panel) ----------------------------------- */
+
+.test-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+}
+
+.test-box {
+  width: 100%;
+  min-height: 96px;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--control-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 10px 12px;
+  outline: none;
+  transition: background 120ms, border-color 120ms;
+}
+
+.test-box:hover,
+.test-box:focus {
+  border-color: var(--accent);
+}
+
+.test-box-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.test-box-header .hint {
+  margin: 0;
+}
+
+.link-btn {
+  font: inherit;
+  font-size: 12px;
+  color: var(--muted);
+  background: transparent;
+  border: none;
+  padding: 2px 4px;
+  cursor: pointer;
+  transition: color 120ms;
+}
+
+.link-btn:hover {
+  color: var(--text);
+}
+
+.field-error {
+  flex-basis: 100%;
+  font-size: 12px;
+  text-align: right;
+  color: var(--error-text);
+}
+
+.row.disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+/* ---- error banner (toast) ---------------------------------------------------- */
+
+.error-banner {
+  position: absolute;
+  top: 8px;
+  right: 24px;
+  max-width: min(340px, calc(100% - 48px));
+  z-index: 60;
+  font-size: 13px;
+  color: var(--error-text);
+  background: rgba(40, 14, 14, 0.95);
+  border: 1px solid var(--error-40);
+  border-radius: 8px;
+  padding: 8px 12px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  transform: translateY(-6px);
+  pointer-events: none;
+  transition: opacity 220ms ease, transform 220ms ease;
+}
+
+/* toggled by showError(); fades in and back out */
+.error-banner.show {
+  opacity: 1;
+  transform: none;
+}
+
+/* shared chip recipe: hotkey input, dropdown trigger, model-list buttons */
+#hotkey,
+.dd-trigger,
+.model-item button,
+button.danger {
+  font: inherit;
+  color: var(--text);
+  background: var(--control-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  transition: background 120ms, border-color 120ms;
+}
+
+/* ---- hotkey chip + preset combo -------------------------------------------------- */
+
+.hotkey-combo {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 200px;
+}
+
+#hotkey {
+  font-size: 14px;
+  font-weight: 600;
+  padding: 4px 30px 4px 8px;
+  width: 100%;
+  outline: none;
+}
+
+#hotkey:hover {
+  background: var(--accent-10);
+  border-color: var(--accent);
+}
+
+#hotkey:focus {
+  border-color: var(--accent);
+  background: var(--accent-30);
+}
+
+#hotkey-menu-btn {
+  position: absolute;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  padding: 2px;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.hotkey-combo.open .dd-chevron {
+  transform: rotate(180deg);
+}
+
+/* ---- dropdown widget ------------------------------------------------------------ */
+
+.dropdown {
+  position: relative;
+  min-width: 200px;
+  max-width: 300px;
+}
+
+.dd-trigger {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dd-trigger:hover,
+.dropdown.open .dd-trigger {
+  background: var(--accent-10);
+  border-color: var(--accent);
+}
+
+.dd-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.dd-chevron {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+  transition: transform 150ms;
+}
+
+.dropdown.open .dd-chevron {
+  transform: rotate(180deg);
+}
+
+.dd-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 50;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.dd-option {
+  padding: 4px 10px;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.dd-option:hover {
+  background: var(--accent-10);
+}
+
+.dd-option.selected {
+  background: var(--accent-20);
+  font-weight: 600;
+}
+
+/* ---- segmented control ----------------------------------------------------------- */
+
+.seg {
+  display: inline-flex;
+  background: var(--control-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.seg button {
+  font: inherit;
+  font-size: 13px;
+  color: var(--muted);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  padding: 3px 14px;
+  cursor: pointer;
+  transition: background 120ms, color 120ms;
+}
+
+.seg button.active {
+  color: var(--text);
+  background: var(--accent-20);
+}
+
+.seg button:hover:not(.active) {
+  color: var(--text);
+}
+
+/* ---- toggle ------------------------------------------------------------------------ */
+
+input.toggle {
+  appearance: none;
+  width: 44px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--hover-bg);
+  position: relative;
+  cursor: pointer;
+  transition: background 150ms;
+  flex: none;
+}
+
+input.toggle::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 150ms;
+}
+
+input.toggle:checked {
+  background: var(--accent-strong);
+}
+
+input.toggle:checked::after {
+  transform: translateX(20px);
+}
+
+/* ---- sliders ------------------------------------------------------------------------- */
+
+.slider-control {
+  flex-wrap: nowrap;
+  flex: 1;
+  max-width: 340px;
+}
+
+input[type="range"] {
+  appearance: none;
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--hover-bg);
+  outline: none;
+  cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  border: none;
+  transition: transform 100ms, background 100ms;
+}
+
+input[type="range"]::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+  background: var(--accent);
+}
+
+.slider-value {
+  font-size: 12px;
+  color: var(--muted);
+  min-width: 58px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- mic level meter + speech gate ------------------------------------------------- */
+
+.meter-track {
+  position: relative;
+  height: 26px;
+  border-radius: 6px;
+  background: rgba(128, 128, 128, 0.12);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.meter-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0%;
+  background: rgba(156, 163, 175, 0.35);
+  transition: width 60ms linear, background 120ms;
+}
+
+.meter-fill.voiced {
+  background: rgba(52, 211, 153, 0.55);
+}
+
+.meter-marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--loading);
+  box-shadow: 0 0 6px rgba(251, 191, 36, 0.7);
+}
+
+.meter-caption {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+}
+
+/* ---- model list ------------------------------------------------------------------ */
+
+.model-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  /* no inner scroll region: the list grows and the whole panel scrolls
+     via .content's overflow-y */
+}
+
+.model-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--raised);
+}
+
+/* header row: name on the left, size/buttons on the right */
+.model-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.model-item.selectable {
+  cursor: pointer;
+  transition: border-color 120ms, background 120ms;
+}
+
+/* not-installed rows read as muted; only downloaded rows are selectable and
+   therefore the only ones with a hover effect (see .selectable:hover above) */
+.model-item.not-installed .name {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.model-item.selectable:hover {
+  border-color: var(--accent);
+  background: var(--accent-10);
+}
+
+.model-item.active {
+  border-color: var(--accent);
+}
+
+.model-item.busy {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.model-item .name {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.model-item .meta {
+  font-size: 12px;
+  color: var(--muted);
+  user-select: text;
+  cursor: text;
+}
+
+.badge {
+  font-size: 11px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.badge.broken {
+  color: var(--error-text);
+  border-color: var(--error-40);
+}
+
+.model-zone {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex: none;
+}
+
+.model-zone:empty {
+  display: none;
+}
+
+/* download / optimize progress: its own full-width line under the header row,
+   collapsed until download events populate it */
+.model-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.model-progress:empty {
+  display: none;
+}
+
+.progress {
+  position: relative;
+  width: 150px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--control-bg);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+/* inside the under-row zone the bar stretches to fill the width */
+.model-progress .progress {
+  flex: 1;
+  width: auto;
+}
+
+.progress i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0%;
+  background: var(--accent);
+  transition: width 200ms linear;
+}
+
+.dl-status {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.model-item button {
+  font-size: 13px;
+  padding: 4px 12px;
+  cursor: pointer;
+}
+
+.model-item button:hover {
+  background: var(--accent-10);
+  border-color: var(--accent);
+}
+
+.model-item button.icon-danger,
+.model-item button.icon-accent,
+.model-item button.icon-muted {
+  display: flex;
+  align-items: center;
+  padding: 5px;
+  background: transparent;
+  border-color: transparent;
+}
+
+.model-item button.icon-danger {
+  color: var(--error);
+}
+
+.model-item button.icon-accent {
+  color: var(--accent);
+}
+
+.model-item button.icon-muted {
+  color: var(--muted);
+}
+
+.model-item button.icon-danger:hover {
+  color: var(--error-text);
+  background: var(--error-12);
+  border-color: var(--error-50);
+}
+
+.model-item button.icon-accent:hover {
+  background: var(--accent-10);
+  border-color: var(--accent);
+}
+
+.model-item button.icon-muted:hover {
+  color: var(--text);
+  background: var(--control-bg);
+  border-color: var(--border-strong);
+}
+
+.model-item button.icon-danger svg,
+.model-item button.icon-accent svg,
+.model-item button.icon-muted svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
+.model-size {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.model-item button:disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+/* ---- about ------------------------------------------------------------------------- */
+
+.about {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  padding-top: 48px;
+}
+
+.about .about-icon {
+  width: 56px;
+  height: 56px;
+  color: var(--text);
+}
+
+.about .credits a {
+  color: var(--accent);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.about .credits a:hover {
+  text-decoration: underline;
+}
+
+.about h3 {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.about p {
+  max-width: 320px;
+}
+
+button.danger {
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--error-text);
+  background: transparent;
+  padding: 6px 16px;
+  cursor: pointer;
+}
+
+button.danger:hover {
+  background: var(--error-12);
+  border-color: var(--error-50);
+}
+
+/* ---- footer status bar ---------------------------------------------------------------- */
+
+.footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 8px;
+  background: var(--muted);
+}
+
+.status[data-state="READY"]::before,
+.status[data-state="IDLE"]::before,
+.status[data-state="INJECTED"]::before {
+  background: var(--success);
+}
+
+.status[data-state="LISTENING"]::before {
+  background: var(--listening);
+}
+
+.status[data-state="TRANSCRIBING"]::before {
+  background: var(--transcribing);
+}
+
+.status[data-state="LOADING"]::before,
+.status[data-state="NO_MODEL"]::before {
+  background: var(--loading);
+  animation: status-pulse 1.6s ease-in-out infinite;
+}
+
+.status[data-state="ERROR"] {
+  color: var(--error-text);
+}
+
+.status[data-state="ERROR"]::before {
+  background: var(--error);
+}
+
+@keyframes status-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.footer-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.saved-tick {
+  color: var(--success);
+  opacity: 0;
+  transition: opacity 200ms;
+}
+
+.saved-tick.show {
+  opacity: 1;
+}

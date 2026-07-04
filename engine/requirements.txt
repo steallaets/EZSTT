@@ -1,0 +1,12 @@
+# EZSTT runtime dependencies (exact pins from a verified working install, Python 3.12)
+# Top-level: openvino-genai (Whisper on NPU), sounddevice (mic), pynput (hotkey), numpy
+openvino-genai==2026.2.1.0
+openvino==2026.2.1
+openvino-tokenizers==2026.2.1.0
+openvino-telemetry==2025.2.0   # required by openvino; inert unless explicitly opted in (we opt out)
+numpy==2.4.6
+sounddevice==0.5.5
+cffi==2.0.0                    # sounddevice dependency
+pycparser==3.0                 # cffi dependency
+pynput==1.8.2
+six==1.17.0                    # pynput dependency

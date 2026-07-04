@@ -1,0 +1,435 @@
+"""JSON-lines stdio protocol server: the engine side of the Tauri sidecar.
+
+One JSON object per line. Requests (stdin) carry an "id" that the response
+echoes; events carry no id. stdout is reserved for protocol lines - the
+caller rebinds sys.stdout to sys.stderr before anything else prints, so all
+legacy print() calls become log lines.
+
+    {"id": 7, "cmd": "set_config", "params": {"hotkey": "copilot"}}
+    {"id": 7, "ok": true, "result": {"config": {...}}}
+    {"event": "state", "state": "LISTENING", "detail": "release to transcribe"}
+"""
+
+import json
+import sys
+import threading
+import time
+from pathlib import Path
+
+from ezstt import __version__, audio, paths
+from ezstt.app import App
+from ezstt.config import CHOICES, DEFAULTS, raw_dict, save_config, validate_value
+from ezstt.hotkeys import parse_hotkey
+from ezstt.models import ModelManager
+from ezstt.transcriber import is_model_dir, model_type
+
+PROTOCOL_VERSION = 1
+LEVEL_HZ = 30
+IDLE_POLL_S = 0.25  # level-pump wake interval while nothing consumes levels
+
+
+class ProtocolError(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def _require_id(params, what) -> str:
+    model_id = params.get("id")
+    if not model_id or not isinstance(model_id, str):
+        raise ProtocolError("bad_request", f"{what} needs an 'id'")
+    return model_id
+
+
+class _DeadSource:
+    """Stand-in when the microphone cannot be opened: the app keeps serving
+    (settings can pick another mic); recordings just come back empty."""
+    level = 0.0
+
+    def start(self):
+        pass
+
+    def stop(self):
+        import numpy as np
+        return np.zeros(0, dtype=np.float32)
+
+    def close(self):
+        pass
+
+
+class Server:
+    def __init__(self, cfg, make_source, out):
+        self.cfg = cfg
+        self._make_source = make_source
+        self._out = out
+        self._out_lock = threading.Lock()
+        self._state = "LOADING"
+        self._preview = False
+        self._shutdown = threading.Event()
+        self.app: App | None = None
+        self.models = ModelManager(self._send, on_installed=self._model_installed)
+
+    # -- output --------------------------------------------------------------
+
+    def _send(self, obj):
+        line = json.dumps(obj, ensure_ascii=False)
+        with self._out_lock:
+            self._out.write(line + "\n")
+            self._out.flush()
+
+    def _on_state(self, state, detail):
+        self._state = state
+        self._send({"event": "state", "state": state, "detail": detail})
+
+    # -- boot ------------------------------------------------------------------
+
+    def run(self):
+        self._send({"event": "hello", "version": __version__,
+                    "protocol": PROTOCOL_VERSION})
+        self._emit_config()  # seeds the shell's tray tooltip and the webviews
+        threading.Thread(target=self._boot, daemon=True).start()
+        threading.Thread(target=self._level_pump, daemon=True).start()
+        self._stdin_loop()
+
+    def _boot(self):
+        try:
+            source = self._make_source()
+        except Exception as e:
+            self._send({"event": "state", "state": "ERROR",
+                        "detail": f"microphone: {e}"})
+            source = _DeadSource()
+        app = App(self.cfg, source, None)
+        app.subscribe(self._on_state)
+        have_model = is_model_dir(self.cfg.model_dir)
+        if have_model:
+            app._loading = True  # block the hotkey until the swap below lands
+        self.app = app
+        app.start()
+        if have_model:
+            app.swap_transcriber(self.cfg.model_dir, self.cfg.device)
+        self._cmd_list_ov_devices(None)  # pre-warm the 100-500 ms OpenVINO probe
+
+    def _level_pump(self):
+        interval = 1.0 / LEVEL_HZ
+        while not self._shutdown.is_set():
+            app = self.app
+            if app is None or not (self._state == "LISTENING" or self._preview):
+                self._shutdown.wait(IDLE_POLL_S)  # idle: don't wake at 30 Hz
+                continue
+            level = float(getattr(app.source, "level", 0.0))
+            self._send({"event": "level", "value": round(level, 4)})
+            self._shutdown.wait(interval)
+
+    # -- request loop ----------------------------------------------------------
+
+    def _stdin_loop(self):
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                req = json.loads(line)
+            except ValueError:
+                print(f"[server] dropping unparseable request line: {line[:200]}")
+                continue
+            rid = req.get("id")
+            cmd = req.get("cmd")
+            handler = getattr(self, f"_cmd_{cmd}", None) if isinstance(cmd, str) else None
+            if handler is None:
+                self._send({"id": rid, "ok": False, "error": {
+                    "code": "unknown_cmd", "message": f"unknown command {cmd!r}"}})
+                continue
+            try:
+                result = handler(req.get("params") or {})
+            except ProtocolError as e:
+                self._send({"id": rid, "ok": False,
+                            "error": {"code": e.code, "message": str(e)}})
+            except Exception as e:
+                print(f"[server] {cmd} failed: {e!r}")
+                self._send({"id": rid, "ok": False,
+                            "error": {"code": "internal", "message": str(e)}})
+            else:
+                self._send({"id": rid, "ok": True, "result": result})
+                if cmd == "shutdown":
+                    break
+        self._shutdown.set()
+        if self.app is not None:
+            self.app.shutdown()
+
+    # -- config ------------------------------------------------------------------
+
+    def _cmd_ping(self, params):
+        return {}
+
+    def _cmd_shutdown(self, params):
+        return {}
+
+    def _config_payload(self):
+        cfg = self.cfg
+        return {
+            "config": raw_dict(cfg),
+            "resolved": {
+                "model_dir": cfg.model_dir,
+                "model_installed": is_model_dir(cfg.model_dir),
+                "cache_dir": cfg.cache_dir,
+                "config_path": str(cfg.path),
+                "models_dir": str(paths.models_dir()),
+            },
+            "state": self._state,
+            "version": __version__,
+        }
+
+    def _cmd_get_config(self, params):
+        return self._config_payload()
+
+    def _emit_config(self):
+        """Config (possibly) changed: broadcast so every window stays in sync."""
+        payload = self._config_payload()
+        self._send({"event": "config", **payload})
+        return payload
+
+    def _cmd_set_config(self, params):
+        if not isinstance(params, dict) or not params:
+            raise ProtocolError("bad_request", "set_config needs a non-empty object")
+        unknown = sorted(set(params) - set(DEFAULTS))
+        if unknown:
+            raise ProtocolError("unknown_key", f"unknown config keys: {', '.join(unknown)}")
+        patch = self._validate_patch(params)
+        cfg, app = self.cfg, self.app
+
+        before = raw_dict(cfg)
+        changed = {key for key, value in patch.items() if value != before[key]}
+        for key, value in patch.items():
+            setattr(cfg, key, value)  # model/cache_dir re-resolve on assignment
+        try:
+            save_config(cfg)
+        except OSError as e:
+            raise ProtocolError("io_error", f"could not write config: {e}")
+
+        if app is not None:
+            if changed & {"hotkey", "mode"}:
+                app.apply_hotkey(cfg.hotkey, cfg.mode)
+            if changed & {"language"}:
+                app.apply_language(cfg.language)
+            if changed & {"input_device", "keep_mic_open"}:
+                self._swap_mic()
+            if changed & {"model", "device"}:
+                if is_model_dir(cfg.model_dir):
+                    app.swap_transcriber(cfg.model_dir, cfg.device)
+                else:
+                    self._send({"event": "state", "state": "NO_MODEL",
+                                "detail": f"model {cfg.model!r} is not installed"})
+        return self._emit_config()
+
+    def _validate_patch(self, params):
+        patch = {}
+        for key, value in params.items():
+            if key == "hotkey":
+                try:
+                    value = validate_value(key, value)
+                    parse_hotkey(value)
+                except ValueError as e:
+                    raise ProtocolError("invalid_hotkey", str(e))
+            else:
+                try:
+                    value = validate_value(key, value)
+                except ValueError as e:
+                    raise ProtocolError("invalid_value", str(e))
+            patch[key] = value
+        return patch
+
+    # -- audio ---------------------------------------------------------------------
+
+    def _swap_mic(self):
+        app = self.app
+        old = app.source
+        if not isinstance(old, audio.MicSource):
+            return  # WAV test source - leave it alone
+        try:
+            new = audio.MicSource.from_config(self.cfg)
+        except Exception as e:
+            raise ProtocolError("mic_error", str(e))
+        new.set_monitor(self._preview)
+        app.source = new
+        old.close()
+
+    def _cmd_list_mics(self, params):
+        try:
+            default_in = audio.default_input_index()
+        except Exception:
+            default_in = None
+        mics, seen = [], set()
+        for index, name in audio.list_input_devices():
+            if name in seen:
+                continue
+            seen.add(name)
+            mics.append({"name": name, "default": index == default_in})
+        return {"mics": mics}
+
+    _ov_devices = None
+
+    def _cmd_list_ov_devices(self, params):
+        # openvino.Core() does plugin discovery (100-500 ms); cache it
+        if Server._ov_devices is None:
+            try:
+                import openvino
+                available = openvino.Core().available_devices
+                # offer only devices the config schema accepts (no GPU support)
+                Server._ov_devices = (
+                    [d for d in CHOICES["device"] if d in available] or ["CPU"])
+            except Exception:
+                Server._ov_devices = ["NPU", "CPU"]
+        return {"devices": Server._ov_devices}
+
+    def _cmd_mic_preview(self, params):
+        on = bool(params.get("on"))
+        self._preview = on
+        source = self.app.source if self.app else None
+        if isinstance(source, audio.MicSource):
+            source.set_monitor(on)
+        return {"preview": on}
+
+    # -- models ------------------------------------------------------------------
+
+    def _installed_models(self):
+        """Installed model dirs: the managed models dir plus, in dev, any
+        models/ dir beside the config file."""
+        seen = {}
+        for root in (paths.models_dir(), self.cfg.base_dir / "models"):
+            if not root.is_dir():
+                continue
+            for d in sorted(root.iterdir()):
+                if d.name not in seen and is_model_dir(d):
+                    seen[d.name] = d
+        return seen
+
+    def _cmd_list_models(self, params):
+        """Manifest entries (with download status) merged with any local
+        model dirs the manifest doesn't know about (dev exports)."""
+        active = str(Path(self.cfg.model_dir)) if self.cfg.model_dir else None
+        installed = self._installed_models()
+        models, seen = [], set()
+        for entry in self.models.manifest_models():
+            mid = entry["id"]
+            seen.add(mid)
+            status = self.models.status(mid)
+            path = installed.get(mid)
+            if status == "not_installed" and path is not None:
+                status = "installed"  # same-named local export counts
+            models.append({
+                "id": mid,
+                "label": entry.get("label", mid),
+                "description": entry.get("description", ""),
+                "size_bytes": entry.get("size_bytes"),
+                "recommended": bool(entry.get("recommended")),
+                "type": entry.get("type", "whisper"),
+                "status": status,
+                "path": str(path) if path else None,
+                "active": path is not None and str(path) == active,
+            })
+        for name, d in installed.items():
+            if name in seen:
+                continue
+            models.append({
+                "id": name, "label": name, "description": "local model",
+                "size_bytes": None, "recommended": False,
+                "type": model_type(d) or "whisper", "status": "installed",
+                "path": str(d), "active": str(d) == active,
+            })
+        return {"models": models}
+
+    def _manifest_entry(self, model_id):
+        for entry in self.models.manifest_models():
+            if entry["id"] == model_id:
+                return entry
+        raise ProtocolError("unknown_model", f"{model_id!r} is not in the model list")
+
+    def _adopt_model(self, raw, device=None):
+        """Point the config at a model and reload the pipeline."""
+        cfg = self.cfg
+        cfg.model = raw
+        if device:
+            cfg.device = device
+        save_config(cfg)
+        payload = self._emit_config()
+        self.app.swap_transcriber(cfg.model_dir, cfg.device)
+        return payload
+
+    def _cmd_download_model(self, params):
+        model_id = _require_id(params, "download_model")
+        entry = self._manifest_entry(model_id)
+        try:
+            # ModelManager._claim atomically rejects an in-flight duplicate
+            self.models.start_download(entry, self.cfg.device, self.cfg.cache_dir)
+        except RuntimeError as e:
+            raise ProtocolError("busy", str(e))
+        return {"started": model_id}
+
+    def _cmd_cancel_download(self, params):
+        self.models.cancel(_require_id(params, "cancel_download"))
+        return {}
+
+    def _cmd_verify_model(self, params):
+        model_id = _require_id(params, "verify_model")
+        if self.models.status(model_id) not in ("installed", "broken"):
+            raise ProtocolError("not_installed", f"{model_id!r} is not installed")
+        try:
+            self.models.start_verify(model_id, self.cfg.device, self.cfg.cache_dir)
+        except RuntimeError as e:
+            raise ProtocolError("busy", str(e))
+        return {"started": model_id}
+
+    def _deselect_active_model(self):
+        """Clear the selection and drop the pipeline (no model loaded)."""
+        self.cfg.model = ""
+        save_config(self.cfg)
+        if self.app is not None:
+            self.app.unload_transcriber()
+
+    def _cmd_unload_model(self, params):
+        self._deselect_active_model()
+        return self._emit_config()
+
+    def _cmd_delete_model(self, params):
+        import gc
+        import shutil
+        model_id = _require_id(params, "delete_model")
+        target = paths.models_dir() / model_id
+        if not target.is_dir():
+            raise ProtocolError("not_installed",
+                                f"{model_id!r} has no managed install to delete")
+        if self.models.status(model_id) == "downloading":
+            raise ProtocolError("busy", f"{model_id} is downloading — cancel first")
+        if self.cfg.model_dir and str(target.resolve()) == str(Path(self.cfg.model_dir)):
+            self._deselect_active_model()  # deleting the active model deselects it
+            self._emit_config()
+            gc.collect()  # release mapped weights before rmtree (Windows locks)
+        try:
+            shutil.rmtree(target)
+        except PermissionError:
+            time.sleep(0.5)  # give the runtime a beat to close file handles
+            gc.collect()
+            shutil.rmtree(target)
+        return {}
+
+    def _model_installed(self, model_id):
+        """A download finished verification: adopt it if nothing is loaded
+        yet (first-run) or if the config already points at it."""
+        app = self.app
+        if app is None:
+            return
+        if app.transcriber is None or self.cfg.model == model_id:
+            self._adopt_model(model_id)
+
+    def _cmd_select_model(self, params):
+        model_id = _require_id(params, "select_model")
+        installed = self._installed_models()
+        if model_id not in installed:
+            raise ProtocolError("not_installed", f"model {model_id!r} is not installed")
+        path = installed[model_id]
+        raw = model_id if path.parent == paths.models_dir() else str(path)
+        return self._adopt_model(raw, params.get("device"))
+
+
+def serve(cfg, make_source, out):
+    Server(cfg, make_source, out).run()

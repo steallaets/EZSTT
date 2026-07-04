@@ -1,0 +1,259 @@
+//! Spawns and supervises the Python engine sidecar (`ezstt-engine --serve`).
+//!
+//! stdout carries the JSON-lines protocol: responses are routed back to the
+//! caller that issued the request id, events are forwarded to the webviews
+//! as a single "engine-event" Tauri event (and drive the tray). stderr is
+//! appended to %APPDATA%\EZSTT\logs\engine.log (the user-data dir shared
+//! with the engine; EZSTT_DIR overrides it for tests).
+
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager};
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+pub struct Engine {
+    stdin: Mutex<Option<ChildStdin>>,
+    pending: Mutex<HashMap<u64, SyncSender<Value>>>,
+    next_id: AtomicU64,
+    quitting: AtomicBool,
+}
+
+impl Engine {
+    pub fn new() -> Self {
+        Engine {
+            stdin: Mutex::new(None),
+            pending: Mutex::new(HashMap::new()),
+            next_id: AtomicU64::new(0),
+            quitting: AtomicBool::new(false),
+        }
+    }
+
+    /// Send a request and block until its response envelope (or fail fast on
+    /// a dead engine / timeout).
+    fn send_and_wait(&self, cmd: &str, params: Option<Value>, timeout: Duration)
+                     -> Result<Value, Value> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+        let (tx, rx) = sync_channel(1);
+        self.pending.lock().unwrap().insert(id, tx);
+
+        let mut line = json!({ "id": id, "cmd": cmd });
+        if let Some(p) = params {
+            line["params"] = p;
+        }
+        {
+            let mut guard = self.stdin.lock().unwrap();
+            let ok = match guard.as_mut() {
+                Some(stdin) => {
+                    writeln!(stdin, "{line}").is_ok() && stdin.flush().is_ok()
+                }
+                None => false,
+            };
+            if !ok {
+                self.pending.lock().unwrap().remove(&id);
+                return Err(json!({"code": "engine_down",
+                                  "message": "the dictation engine is not running"}));
+            }
+        }
+        rx.recv_timeout(timeout).map_err(|_| {
+            self.pending.lock().unwrap().remove(&id);
+            json!({"code": "timeout", "message": format!("{cmd} timed out")})
+        })
+    }
+
+    /// Send a request and unwrap its ok/error envelope.
+    pub fn request(&self, cmd: &str, params: Option<Value>) -> Result<Value, Value> {
+        let resp = self.send_and_wait(cmd, params, REQUEST_TIMEOUT)?;
+        if resp.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+            Ok(resp.get("result").cloned().unwrap_or(Value::Null))
+        } else {
+            Err(resp
+                .get("error")
+                .cloned()
+                .unwrap_or(json!({"code": "unknown", "message": "unknown error"})))
+        }
+    }
+
+    /// Graceful stop: ask the engine to exit, give it 3 s, then it is killed
+    /// by the supervisor noticing EOF (or the process object being dropped).
+    pub fn shutdown(&self) {
+        self.quitting.store(true, Ordering::SeqCst);
+        let _ = self.send_and_wait("shutdown", None, Duration::from_secs(3));
+    }
+
+    fn fail_pending(&self) {
+        // dropping the senders makes every waiting request() error out
+        self.pending.lock().unwrap().clear();
+    }
+}
+
+/// What to run. Debug builds use the repo's venv directly (no PyInstaller in
+/// the dev loop); release builds run the bundled exe from the resource dir.
+/// EZSTT_ENGINE_CMD (a JSON array of argv strings) overrides both.
+fn engine_command(app: &AppHandle) -> Result<Vec<String>, String> {
+    if let Ok(raw) = std::env::var("EZSTT_ENGINE_CMD") {
+        let argv: Vec<String> = serde_json::from_str(&raw)
+            .map_err(|e| format!("EZSTT_ENGINE_CMD is not a JSON array: {e}"))?;
+        if !argv.is_empty() {
+            return Ok(argv);
+        }
+    }
+    if cfg!(debug_assertions) {
+        let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("src-tauri has a parent")
+            .to_path_buf();
+        Ok(vec![
+            repo.join("engine/.venv/Scripts/python.exe").to_string_lossy().into(),
+            repo.join("engine/main.py").to_string_lossy().into(),
+            "--serve".into(),
+        ])
+    } else {
+        let exe = app
+            .path()
+            .resource_dir()
+            .map_err(|e| e.to_string())?
+            .join("engine/ezstt-engine.exe");
+        Ok(vec![exe.to_string_lossy().into(), "--serve".into()])
+    }
+}
+
+fn log_path() -> Option<PathBuf> {
+    let dir = match std::env::var_os("EZSTT_DIR") {
+        Some(d) => PathBuf::from(d).join("logs"),
+        None => PathBuf::from(std::env::var_os("APPDATA")?).join("EZSTT/logs"),
+    };
+    fs::create_dir_all(&dir).ok()?;
+    Some(dir.join("engine.log"))
+}
+
+fn emit_state(app: &AppHandle, state: &str, detail: &str) {
+    crate::tray::update(app, state);
+    let _ = app.emit("engine-event",
+                     json!({"event": "state", "state": state, "detail": detail}));
+}
+
+/// Runs the spawn/read/restart loop on its own thread for the process lifetime.
+pub fn spawn_supervisor(app: AppHandle, engine: Arc<Engine>) {
+    std::thread::spawn(move || {
+        let mut restarts: Vec<Instant> = Vec::new();
+        loop {
+            match run_once(&app, &engine) {
+                Ok(()) => {}
+                Err(e) => {
+                    eprintln!("engine spawn failed: {e}");
+                    emit_state(&app, "ERROR", &format!("engine failed to start: {e}"));
+                }
+            }
+            engine.fail_pending();
+            if engine.quitting.load(Ordering::SeqCst) {
+                return;
+            }
+            let now = Instant::now();
+            restarts.retain(|t| now.duration_since(*t) < Duration::from_secs(60));
+            restarts.push(now);
+            if restarts.len() >= 3 {
+                emit_state(&app, "ERROR", "engine keeps crashing — not restarting");
+                crash_dialog(&app);
+                return;
+            }
+            emit_state(&app, "ERROR", "engine stopped — restarting…");
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+}
+
+/// Spawn the engine once and pump its stdout until it exits.
+fn run_once(app: &AppHandle, engine: &Arc<Engine>) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+
+    let argv = engine_command(app)?;
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW);
+    let mut child: Child = cmd.spawn().map_err(|e| format!("{}: {e}", argv[0]))?;
+
+    let stdout = child.stdout.take().expect("stdout piped");
+    let stderr = child.stderr.take().expect("stderr piped");
+    *engine.stdin.lock().unwrap() = child.stdin.take();
+
+    // stderr -> log file (the engine's human-readable logs)
+    std::thread::spawn(move || {
+        let mut log = log_path().and_then(|p| {
+            fs::OpenOptions::new().create(true).append(true).open(p).ok()
+        });
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            if let Some(f) = log.as_mut() {
+                let _ = writeln!(f, "{line}");
+            }
+            #[cfg(debug_assertions)]
+            eprintln!("engine| {line}");
+        }
+    });
+
+    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+        let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+            eprintln!("engine emitted non-JSON on stdout: {line}");
+            continue;
+        };
+        if let Some(id) = msg.get("id").and_then(Value::as_u64) {
+            if let Some(tx) = engine.pending.lock().unwrap().remove(&id) {
+                let _ = tx.send(msg);
+            }
+            continue;
+        }
+        match msg.get("event").and_then(Value::as_str) {
+            Some("hello") => {
+                let v = msg.get("version").and_then(Value::as_str).unwrap_or("?");
+                if v != app.package_info().version.to_string() {
+                    eprintln!("engine version {v} != app {}", app.package_info().version);
+                }
+            }
+            Some("config") => {
+                let state = msg.get("state").and_then(Value::as_str).unwrap_or("LOADING");
+                crate::tray::update(app, state);
+            }
+            Some("state") => {
+                let state = msg.get("state").and_then(Value::as_str).unwrap_or("");
+                crate::tray::update(app, state);
+                if state == "NO_MODEL" {
+                    crate::open_settings(app); // first-run: lead with the model download
+                }
+            }
+            _ => {}
+        }
+        let _ = app.emit("engine-event", msg);
+    }
+
+    // EOF: engine exited
+    *engine.stdin.lock().unwrap() = None;
+    let _ = child.wait();
+    Ok(())
+}
+
+fn crash_dialog(app: &AppHandle) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let log = log_path()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "engine.log".into());
+    app.dialog()
+        .message(format!(
+            "The dictation engine crashed repeatedly and was not restarted.\n\nLog: {log}"
+        ))
+        .title("EZSTT engine stopped")
+        .kind(MessageDialogKind::Error)
+        .buttons(MessageDialogButtons::Ok)
+        .show(|_| {});
+}

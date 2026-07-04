@@ -1,0 +1,410 @@
+{
+  "manifest_version": 2,
+  "generated": "2026-07-03",
+  "models": [
+    {
+      "id": "parakeet-tdt-0.6b-v2",
+      "label": "Parakeet TDT 0.6B",
+      "description": "Best for English \u2014 top accuracy and the fastest dictation; never hallucinates on silence. English only.",
+      "recommended": true,
+      "type": "parakeet-tdt",
+      "repo": "FluidInference/parakeet-tdt-0.6b-v2-ov",
+      "revision": "e115adf711921df9378e383d01190901f0057704",
+      "size_bytes": 1206008646,
+      "files": [
+        {
+          "name": "config.json",
+          "size": 2
+        },
+        {
+          "name": "parakeet_decoder.bin",
+          "size": 14429520
+        },
+        {
+          "name": "parakeet_decoder.xml",
+          "size": 35456
+        },
+        {
+          "name": "parakeet_encoder.bin",
+          "size": 1185869036
+        },
+        {
+          "name": "parakeet_encoder.xml",
+          "size": 2087694
+        },
+        {
+          "name": "parakeet_joint.bin",
+          "size": 3452956
+        },
+        {
+          "name": "parakeet_joint.xml",
+          "size": 13742
+        },
+        {
+          "name": "parakeet_melspectogram.bin",
+          "size": 66700
+        },
+        {
+          "name": "parakeet_melspectogram.xml",
+          "size": 34778
+        },
+        {
+          "name": "parakeet_vocab.json",
+          "size": 18762
+        }
+      ]
+    },
+    {
+      "id": "distil-whisper-large-v3-int8",
+      "label": "Distil-Whisper Large v3",
+      "description": "Whisper Large v3 accuracy at ~2x the speed, English only. First-use NPU optimization takes ~15 min.",
+      "recommended": false,
+      "type": "whisper",
+      "repo": "OpenVINO/distil-whisper-large-v3-int8-ov",
+      "revision": "ab5db836c48303e296237013d7385924f2828e9d",
+      "size_bytes": 775209892,
+      "files": [
+        {
+          "name": "added_tokens.json",
+          "size": 34648
+        },
+        {
+          "name": "config.json",
+          "size": 1302
+        },
+        {
+          "name": "generation_config.json",
+          "size": 4242
+        },
+        {
+          "name": "merges.txt",
+          "size": 493869
+        },
+        {
+          "name": "normalizer.json",
+          "size": 52666
+        },
+        {
+          "name": "openvino_config.json",
+          "size": 465
+        },
+        {
+          "name": "openvino_decoder_model.bin",
+          "size": 119831990
+        },
+        {
+          "name": "openvino_decoder_model.xml",
+          "size": 216009
+        },
+        {
+          "name": "openvino_detokenizer.bin",
+          "size": 736198
+        },
+        {
+          "name": "openvino_detokenizer.xml",
+          "size": 9699
+        },
+        {
+          "name": "openvino_encoder_model.bin",
+          "size": 645332592
+        },
+        {
+          "name": "openvino_encoder_model.xml",
+          "size": 1518639
+        },
+        {
+          "name": "openvino_tokenizer.bin",
+          "size": 1898973
+        },
+        {
+          "name": "openvino_tokenizer.xml",
+          "size": 27011
+        },
+        {
+          "name": "preprocessor_config.json",
+          "size": 357
+        },
+        {
+          "name": "special_tokens_map.json",
+          "size": 2186
+        },
+        {
+          "name": "tokenizer.json",
+          "size": 3930645
+        },
+        {
+          "name": "tokenizer_config.json",
+          "size": 282873
+        },
+        {
+          "name": "vocab.json",
+          "size": 835528
+        }
+      ]
+    },
+    {
+      "id": "whisper-large-v3-turbo-int8",
+      "label": "Whisper Large v3 Turbo",
+      "description": "Multilingual \u2014 best accuracy for non-English. First-use NPU optimization takes ~15 min.",
+      "recommended": false,
+      "type": "whisper",
+      "repo": "OpenVINO/whisper-large-v3-turbo-int8-ov",
+      "revision": "4929ae83ea2d1df59f4b5898a9aab8aa1c29e711",
+      "size_bytes": 828087998,
+      "files": [
+        {
+          "name": "added_tokens.json",
+          "size": 34648
+        },
+        {
+          "name": "config.json",
+          "size": 1192
+        },
+        {
+          "name": "generation_config.json",
+          "size": 3767
+        },
+        {
+          "name": "merges.txt",
+          "size": 493869
+        },
+        {
+          "name": "normalizer.json",
+          "size": 52666
+        },
+        {
+          "name": "openvino_config.json",
+          "size": 622
+        },
+        {
+          "name": "openvino_decoder_model.bin",
+          "size": 172534710
+        },
+        {
+          "name": "openvino_decoder_model.xml",
+          "size": 391642
+        },
+        {
+          "name": "openvino_detokenizer.bin",
+          "size": 736198
+        },
+        {
+          "name": "openvino_detokenizer.xml",
+          "size": 9779
+        },
+        {
+          "name": "openvino_encoder_model.bin",
+          "size": 645332592
+        },
+        {
+          "name": "openvino_encoder_model.xml",
+          "size": 1518660
+        },
+        {
+          "name": "openvino_tokenizer.bin",
+          "size": 1898973
+        },
+        {
+          "name": "openvino_tokenizer.xml",
+          "size": 27091
+        },
+        {
+          "name": "preprocessor_config.json",
+          "size": 357
+        },
+        {
+          "name": "special_tokens_map.json",
+          "size": 2186
+        },
+        {
+          "name": "tokenizer.json",
+          "size": 3930645
+        },
+        {
+          "name": "tokenizer_config.json",
+          "size": 282873
+        },
+        {
+          "name": "vocab.json",
+          "size": 835528
+        }
+      ]
+    },
+    {
+      "id": "whisper-small.en-int8",
+      "label": "Whisper Small (English)",
+      "description": "Fast and light, tuned for English.",
+      "recommended": false,
+      "type": "whisper",
+      "repo": "OpenVINO/whisper-small.en-int8-ov",
+      "revision": "cc80452e452a46978219a7069ed96a6e47cabe44",
+      "size_bytes": 256643060,
+      "files": [
+        {
+          "name": "added_tokens.json",
+          "size": 34604
+        },
+        {
+          "name": "config.json",
+          "size": 1277
+        },
+        {
+          "name": "generation_config.json",
+          "size": 1926
+        },
+        {
+          "name": "merges.txt",
+          "size": 456318
+        },
+        {
+          "name": "normalizer.json",
+          "size": 52666
+        },
+        {
+          "name": "openvino_config.json",
+          "size": 451
+        },
+        {
+          "name": "openvino_decoder_model.bin",
+          "size": 154571184
+        },
+        {
+          "name": "openvino_decoder_model.xml",
+          "size": 1092851
+        },
+        {
+          "name": "openvino_detokenizer.bin",
+          "size": 749930
+        },
+        {
+          "name": "openvino_detokenizer.xml",
+          "size": 9699
+        },
+        {
+          "name": "openvino_encoder_model.bin",
+          "size": 92204656
+        },
+        {
+          "name": "openvino_encoder_model.xml",
+          "size": 574964
+        },
+        {
+          "name": "openvino_tokenizer.bin",
+          "size": 1926439
+        },
+        {
+          "name": "openvino_tokenizer.xml",
+          "size": 27011
+        },
+        {
+          "name": "preprocessor_config.json",
+          "size": 356
+        },
+        {
+          "name": "special_tokens_map.json",
+          "size": 2173
+        },
+        {
+          "name": "tokenizer.json",
+          "size": 3855707
+        },
+        {
+          "name": "tokenizer_config.json",
+          "size": 282692
+        },
+        {
+          "name": "vocab.json",
+          "size": 798156
+        }
+      ]
+    },
+    {
+      "id": "whisper-base-int8",
+      "label": "Whisper Base",
+      "description": "Small and fast \u2014 a quick start; accuracy is basic.",
+      "recommended": false,
+      "type": "whisper",
+      "repo": "OpenVINO/whisper-base-int8-ov",
+      "revision": "0606293f0511136ada21755a265492f623a934b8",
+      "size_bytes": 84707540,
+      "files": [
+        {
+          "name": "added_tokens.json",
+          "size": 34604
+        },
+        {
+          "name": "config.json",
+          "size": 1320
+        },
+        {
+          "name": "generation_config.json",
+          "size": 3802
+        },
+        {
+          "name": "merges.txt",
+          "size": 493869
+        },
+        {
+          "name": "normalizer.json",
+          "size": 52666
+        },
+        {
+          "name": "openvino_config.json",
+          "size": 443
+        },
+        {
+          "name": "openvino_decoder_model.bin",
+          "size": 52439987
+        },
+        {
+          "name": "openvino_decoder_model.xml",
+          "size": 564428
+        },
+        {
+          "name": "openvino_detokenizer.bin",
+          "size": 736181
+        },
+        {
+          "name": "openvino_detokenizer.xml",
+          "size": 9699
+        },
+        {
+          "name": "openvino_encoder_model.bin",
+          "size": 23097456
+        },
+        {
+          "name": "openvino_encoder_model.xml",
+          "size": 295834
+        },
+        {
+          "name": "openvino_tokenizer.bin",
+          "size": 1898933
+        },
+        {
+          "name": "openvino_tokenizer.xml",
+          "size": 27011
+        },
+        {
+          "name": "preprocessor_config.json",
+          "size": 356
+        },
+        {
+          "name": "special_tokens_map.json",
+          "size": 2194
+        },
+        {
+          "name": "tokenizer.json",
+          "size": 3930494
+        },
+        {
+          "name": "tokenizer_config.json",
+          "size": 282713
+        },
+        {
+          "name": "vocab.json",
+          "size": 835550
+        }
+      ]
+    }
+  ]
+}

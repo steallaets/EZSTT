@@ -1,0 +1,17 @@
+# Model export/conversion dependencies ONLY (used by export_model.ps1 in .venv-export).
+# Not needed at runtime - delete .venv-export after exporting if you like.
+#
+# IMPORTANT: the export stack must match the openvino-genai runtime generation.
+# openvino-genai 2026.2 expects Whisper models exported with transformers 5.x /
+# optimum-intel 2.x (see samples/export-requirements.txt in the openvino.genai
+# repo for your release). Models exported with the older transformers==4.51.3
+# guidance load on NPU but fail at inference with
+# "invalid unordered_map<K, T> key" (verified on this machine).
+transformers==5.0.0
+optimum-intel[openvino]==2.0.0
+optimum==2.2.0
+nncf==3.2.0                # int8/int4 weight compression
+torch==2.12.1              # CPU build (Windows PyPI wheels are CPU-only)
+pillow==12.3.0             # imported unconditionally by optimum-intel quantization
+openvino==2026.2.1         # matches the runtime venv
+openvino-tokenizers==2026.2.1.0

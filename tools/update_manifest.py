@@ -1,0 +1,102 @@
+"""Regenerate engine/ezstt/models_manifest.json from the Hugging Face API.
+
+Pins each repo at its current main revision and records the full file list
+with sizes (and sha256 for LFS-tracked files). Every entry that lands in the
+shipped manifest must pass an NPU verification on real hardware first - see
+the release checklist in the README.
+
+    engine\\.venv\\Scripts\\python tools\\update_manifest.py
+"""
+
+import json
+import time
+import urllib.request
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+OUT = REPO_ROOT / "engine" / "ezstt" / "models_manifest.json"
+
+# (manifest id, HF repo, label, description, recommended, type)
+# Deferred candidates: OpenVINO/whisper-medium.en-int8-ov (distil-large beats it
+# on speed and accuracy), OpenVINO/distil-whisper-large-v3-int4-ov (needs a WER
+# spot-check vs int8 before shipping).
+MODELS = [
+    ("parakeet-tdt-0.6b-v2", "FluidInference/parakeet-tdt-0.6b-v2-ov",
+     "Parakeet TDT 0.6B",
+     "Best for English — top accuracy and the fastest dictation; never "
+     "hallucinates on silence. English only.",
+     True, "parakeet-tdt"),
+    ("distil-whisper-large-v3-int8", "OpenVINO/distil-whisper-large-v3-int8-ov",
+     "Distil-Whisper Large v3",
+     "Whisper Large v3 accuracy at ~2x the speed, English only. First-use "
+     "NPU optimization takes ~15 min.",
+     False, "whisper"),
+    ("whisper-large-v3-turbo-int8", "OpenVINO/whisper-large-v3-turbo-int8-ov",
+     "Whisper Large v3 Turbo",
+     "Multilingual — best accuracy for non-English. First-use NPU "
+     "optimization takes ~15 min.",
+     False, "whisper"),
+    ("whisper-small.en-int8", "OpenVINO/whisper-small.en-int8-ov",
+     "Whisper Small (English)",
+     "Fast and light, tuned for English.",
+     False, "whisper"),
+    ("whisper-base-int8", "OpenVINO/whisper-base-int8-ov",
+     "Whisper Base",
+     "Small and fast — a quick start; accuracy is basic.",
+     False, "whisper"),
+]
+
+SKIP = {".gitattributes", "README.md"}
+SKIP_DIRS = (".ipynb_checkpoints",)
+
+
+def api(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "ezstt-manifest"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+
+def main():
+    models = []
+    for model_id, repo, label, description, recommended, model_type in MODELS:
+        info = api(f"https://huggingface.co/api/models/{repo}")
+        sha = info["sha"]
+        tree = api(f"https://huggingface.co/api/models/{repo}/tree/{sha}?recursive=true")
+        files = []
+        for item in tree:
+            if item.get("type") != "file" or item["path"] in SKIP:
+                continue
+            if any(d in item["path"].split("/") for d in SKIP_DIRS):
+                continue
+            entry = {"name": item["path"], "size": item["size"]}
+            lfs = item.get("lfs")
+            if lfs and lfs.get("sha256"):
+                entry["sha256"] = lfs["sha256"]
+            files.append(entry)
+        total = sum(f["size"] for f in files)
+        print(f"{model_id}: {repo}@{sha[:12]} - {len(files)} files, {total / 1e6:.0f} MB")
+        models.append({
+            "id": model_id,
+            "label": label,
+            "description": description,
+            "recommended": recommended,
+            "type": model_type,
+            "repo": repo,
+            "revision": sha,
+            "size_bytes": total,
+            "files": files,
+        })
+
+    manifest = {
+        # bump when the shipped catalog changes: a local models/manifest.json
+        # override only wins if its manifest_version is higher
+        "manifest_version": 2,
+        "generated": time.strftime("%Y-%m-%d"),
+        "models": models,
+    }
+    OUT.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    print(f"\nwrote {OUT}")
+
+
+if __name__ == "__main__":
+    main()

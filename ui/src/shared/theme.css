@@ -1,0 +1,45 @@
+/* Shared palette — black surfaces, grey elements, cyan accent. */
+:root {
+  color-scheme: dark;
+  /* surfaces */
+  --bg: #0a0a0d;
+  --raised: #17171a;
+  --control-bg: rgba(128, 128, 128, 0.1);
+  --hover-bg: rgba(128, 128, 128, 0.18);
+  --border: rgba(128, 128, 128, 0.22);
+  --border-strong: rgba(128, 128, 128, 0.45);
+  /* text */
+  --text: #e7e9ea;
+  --muted: #9aa0a6;
+  /* accent */
+  --accent: #22d3ee;
+  --accent-strong: #06b6d4;
+  --accent-10: rgba(34, 211, 238, 0.1);
+  --accent-20: rgba(34, 211, 238, 0.2);
+  --accent-30: rgba(34, 211, 238, 0.3);
+  --on-accent: #061c20; /* text on accent-strong fills */
+  /* semantic states */
+  --listening: #f87171;
+  --transcribing: #22d3ee;
+  --success: #34d399;
+  --success-40: rgba(52, 211, 153, 0.4);
+  --loading: #fbbf24;
+  --error: #ef4444;
+  --error-text: #fca5a5;
+  --error-12: rgba(239, 68, 68, 0.12);
+  --error-40: rgba(239, 68, 68, 0.4);
+  --error-50: rgba(239, 68, 68, 0.5);
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  font-family: var(--font);
+  color: var(--text);
+}
