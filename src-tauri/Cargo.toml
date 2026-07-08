@@ -1,6 +1,6 @@
 [package]
 name = "ezstt"
-version = "1.1.0"
+version = "1.1.1"
 description = "Push-to-talk dictation on the Intel NPU"
 authors = ["Aurick"]
 license = "MIT"

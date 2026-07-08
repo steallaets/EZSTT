@@ -136,8 +136,18 @@ fn log_path() -> Option<PathBuf> {
     Some(dir.join("engine.log"))
 }
 
-fn emit_state(app: &AppHandle, state: &str, detail: &str) {
+/// Every state transition, whichever thread noticed it: tray icon + overlay
+/// self-heal. reassert's getters rendezvous with the tao event loop, so it
+/// must not run on the stdout-pump/supervisor threads (a busy main thread -
+/// exactly the display-change case it exists for - would stall them).
+fn on_state(app: &AppHandle, state: &str) {
     crate::tray::update(app, state);
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || crate::overlay::reassert(&handle));
+}
+
+fn emit_state(app: &AppHandle, state: &str, detail: &str) {
+    on_state(app, state);
     let _ = app.emit("engine-event",
                      json!({"event": "state", "state": state, "detail": detail}));
 }
@@ -227,7 +237,7 @@ fn run_once(app: &AppHandle, engine: &Arc<Engine>) -> Result<(), String> {
             }
             Some("state") => {
                 let state = msg.get("state").and_then(Value::as_str).unwrap_or("");
-                crate::tray::update(app, state);
+                on_state(app, state);
                 if state == "NO_MODEL" {
                     crate::open_settings(app); // first-run: lead with the model download
                 }

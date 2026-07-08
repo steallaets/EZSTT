@@ -7,7 +7,7 @@
 //! webview. Anything else lets the window steal focus from the app being
 //! dictated into, which eats the injected text.
 
-use tauri::{AppHandle, LogicalPosition, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, LogicalPosition, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 pub const WIDTH: f64 = 360.0;
 pub const HEIGHT: f64 = 72.0;
@@ -42,16 +42,7 @@ pub fn create_overlay(app: &AppHandle) -> tauri::Result<()> {
         .visible(false)
         .build()?;
 
-    // bottom-center of the primary monitor, just above the taskbar
-    if let Some(monitor) = app.primary_monitor()? {
-        let scale = monitor.scale_factor();
-        let size = monitor.size().to_logical::<f64>(scale);
-        let pos = monitor.position().to_logical::<f64>(scale);
-        win.set_position(LogicalPosition::new(
-            pos.x + (size.width - WIDTH) / 2.0,
-            pos.y + size.height - HEIGHT - BOTTOM_MARGIN,
-        ))?;
-    }
+    position_bottom_center(app, &win);
 
     win.set_ignore_cursor_events(true)?; // WS_EX_TRANSPARENT|LAYERED: click-through
 
@@ -61,7 +52,26 @@ pub fn create_overlay(app: &AppHandle) -> tauri::Result<()> {
     // show(): Tao rewrites GWL_EXSTYLE during show(), which silently clobbers
     // any bits set before it (verified: NOACTIVATE was lost when set
     // pre-show). The window is never re-shown, so this now sticks.
-    let hwnd = win.hwnd()?.0 as isize;
+    if let Ok(hwnd) = win.hwnd() {
+        apply_exstyle(hwnd.0 as isize);
+    }
+    Ok(())
+}
+
+/// Bottom-center of the primary monitor, just above the taskbar.
+fn position_bottom_center(app: &AppHandle, win: &WebviewWindow) {
+    if let Ok(Some(monitor)) = app.primary_monitor() {
+        let scale = monitor.scale_factor();
+        let size = monitor.size().to_logical::<f64>(scale);
+        let pos = monitor.position().to_logical::<f64>(scale);
+        let _ = win.set_position(LogicalPosition::new(
+            pos.x + (size.width - WIDTH) / 2.0,
+            pos.y + size.height - HEIGHT - BOTTOM_MARGIN,
+        ));
+    }
+}
+
+fn apply_exstyle(hwnd: isize) {
     unsafe {
         let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         SetWindowLongPtrW(
@@ -70,5 +80,26 @@ pub fn create_overlay(app: &AppHandle) -> tauri::Result<()> {
             (style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW,
         );
     }
-    Ok(())
+}
+
+/// Re-assert geometry, z-order, and window styles. Display-mode changes
+/// (fullscreen games switching resolution, sleep/resume, monitor hotplug)
+/// can strand the window off-screen or drop its topmost bit, leaving the
+/// pill "enabled but never visible" until an app restart. Called on every
+/// engine state transition (from the main thread - the getters below
+/// rendezvous with the event loop); each call is a no-op-shaped
+/// SetWindowPos when healthy. Deliberately never shows/hides/focuses the
+/// window (see contract above); all calls are non-activating
+/// (WS_EX_NOACTIVATE is re-applied last, after any Tao call that might
+/// rewrite GWL_EXSTYLE).
+pub fn reassert(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("overlay") else {
+        return;
+    };
+    position_bottom_center(app, &win);
+    let _ = win.set_always_on_top(true);
+    let _ = win.set_ignore_cursor_events(true);
+    if let Ok(hwnd) = win.hwnd() {
+        apply_exstyle(hwnd.0 as isize);
+    }
 }

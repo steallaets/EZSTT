@@ -62,6 +62,8 @@ _SUPPRESSIBLE_VKS = set(range(0x7C, 0x88))
 _user32 = ctypes.WinDLL("user32", use_last_error=True)
 _user32.VkKeyScanW.argtypes = [ctypes.c_wchar]
 _user32.VkKeyScanW.restype = ctypes.c_short
+_user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+_user32.GetAsyncKeyState.restype = ctypes.c_short
 
 
 def _char_to_vk(ch: str) -> int:
@@ -201,7 +203,52 @@ class HotkeyListener:
         with self._lock:
             self._active = False
 
+    def _stale_interaction(self) -> bool:
+        """The mirror (_down/_active) says keys are held, but is that still
+        true? A hook that died mid-hold ate the release edge, so the mirror
+        can never clear itself - check the keyboard's async state instead.
+        Only physical, non-suppressed keys are verifiable (suppressed F13-F24
+        never reach the async key table), and a toggle-mode capture is
+        legitimately active with no keys down, so neither counts as stale."""
+        if self._mode != "hold":
+            return False
+        checkable = self._relevant - self._suppress_vks
+        if not checkable:
+            return False  # fully suppressed combo: no ground truth, assume live
+        return not any(_user32.GetAsyncKeyState(vk) & 0x8000 for vk in checkable)
+
+    def rearm_if_idle(self):
+        """Re-register the hook unless an interaction is genuinely in flight.
+
+        Windows silently removes a low-level hook whose callback stalls past
+        LowLevelHooksTimeout (~300 ms) - e.g. any keypress while the GIL is
+        held through a model compile - and pynput never notices. A periodic
+        re-arm makes a dead hotkey heal itself instead of needing an app
+        restart. If the hook died mid-hold (or an elevated window ate the
+        release, see the UIPI note above), the eaten release edge is
+        delivered first so the capture completes instead of sticking."""
+        with self._lock:
+            busy = self._active or bool(self._down)
+        if busy:
+            if not self._stale_interaction():
+                return  # real hold in flight: a restart would eat its release
+            with self._lock:
+                self._down.clear()
+                fire = None
+                if self._satisfied:
+                    self._satisfied = False
+                    fire = self._edge(pressed=False)
+            _fire_safely(fire)
+        self.start()
+
     def start(self):
+        """(Re)install the hook. Idempotent: an existing listener is replaced
+        and the key state reset - keys may have been released while unhooked."""
+        self.stop()
+        with self._lock:
+            self._down.clear()
+            self._satisfied = False
+            self._active = False
         kwargs = {}
         if self._suppress_vks:
             kwargs["win32_event_filter"] = self._win32_filter

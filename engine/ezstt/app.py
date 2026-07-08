@@ -10,6 +10,7 @@ import queue
 import sys
 import threading
 import time
+import traceback
 from pathlib import Path
 
 from ezstt import inject
@@ -65,6 +66,9 @@ def build_transcriber(cfg, device=None, model_dir=None):
     return t
 
 
+REARM_INTERVAL_S = 90.0  # idle hotkey-hook re-register cadence (self-heal)
+
+
 class App:
     def __init__(self, cfg, source, transcriber):
         self.cfg = cfg
@@ -74,6 +78,8 @@ class App:
         self._capturing = False
         self._loading = False
         self._lock = threading.Lock()
+        self._hotkey_lock = threading.Lock()  # serializes listener stop/start
+        self._stop = threading.Event()
         self._watchdog = None
         self._observers = []
         self.hotkey = HotkeyListener(
@@ -81,6 +87,12 @@ class App:
         )
 
     # -- observers ---------------------------------------------------------
+
+    @property
+    def is_capturing(self) -> bool:
+        """Whether a hold/toggle capture is in flight (authoritative, unlike
+        the state-label stream, where a stale result flash can land mid-hold)."""
+        return self._capturing
 
     def subscribe(self, fn):
         self._observers.append(fn)
@@ -118,6 +130,11 @@ class App:
                    "release to transcribe" if self.cfg.mode == "hold" else "press again to stop")
 
     def _on_deactivate(self):
+        """Runs inside the low-level keyboard hook (pynput fires callbacks on
+        the hook thread), where Windows silently removes the hook if we stall
+        past LowLevelHooksTimeout - so only the atomic buffer handoff happens
+        here; gating and everything that scales with recording length moves
+        to the worker."""
         with self._lock:
             if not self._capturing:
                 return
@@ -126,19 +143,6 @@ class App:
                 self._watchdog.cancel()
                 self._watchdog = None
             samples = self.source.stop()
-        duration = len(samples) / self.cfg.sample_rate
-        if duration < self.cfg.min_duration_s:
-            self._emit("NOSPEECH", f"recording too short ({duration:.2f}s), ignored")
-            self._idle_after_result()
-            return
-        voiced = voiced_seconds(samples, self.cfg.sample_rate, self.cfg.silence_threshold)
-        if voiced < self.cfg.min_speech_s:
-            # silence must never reach Whisper - it hallucinates ("Thank you.")
-            self._emit("NOSPEECH", f"no speech detected ({voiced:.2f}s above the "
-                                   f"{self.cfg.silence_threshold} RMS gate), ignored")
-            self._idle_after_result()
-            return
-        self._emit("TRANSCRIBING", f"{duration:.1f}s of audio ...")
         self._queue.put((samples, time.perf_counter()))
 
     def _idle_after_result(self, detail=""):
@@ -162,6 +166,19 @@ class App:
             if item is None:
                 return
             samples, t_released = item
+            duration = len(samples) / self.cfg.sample_rate
+            if duration < self.cfg.min_duration_s:
+                self._emit("NOSPEECH", f"recording too short ({duration:.2f}s), ignored")
+                self._idle_after_result()
+                continue
+            voiced = voiced_seconds(samples, self.cfg.sample_rate, self.cfg.silence_threshold)
+            if voiced < self.cfg.min_speech_s:
+                # silence must never reach Whisper - it hallucinates ("Thank you.")
+                self._emit("NOSPEECH", f"no speech detected ({voiced:.2f}s above the "
+                                       f"{self.cfg.silence_threshold} RMS gate), ignored")
+                self._idle_after_result()
+                continue
+            self._emit("TRANSCRIBING", f"{duration:.1f}s of audio ...")
             try:
                 text, infer_s = self.transcriber.transcribe(samples)
             except Exception as e:
@@ -189,13 +206,32 @@ class App:
 
     def start(self):
         threading.Thread(target=self._run_worker, daemon=True).start()
-        self.hotkey.start()
+        threading.Thread(target=self._hotkey_watchdog, daemon=True).start()
+        if not self._loading:  # a pending swap installs the hook when it lands
+            self.hotkey.start()
         if self.transcriber is not None:
             self._emit("READY", self._ready_detail())
         elif not self._loading:  # serve mode boots without a model installed
             self._emit("NO_MODEL", "no model installed — open Settings to download one")
 
+    def _hotkey_watchdog(self):
+        """Periodically re-register the keyboard hook: Windows drops low-level
+        hooks whose callbacks stall (see rearm_if_idle), and a dead hook is
+        otherwise indistinguishable from silence - this makes the hotkey (and
+        with it the overlay) heal without an app restart. rearm_if_idle skips
+        genuinely-live interactions itself; only a model load (hook parked on
+        purpose) is knowledge it doesn't have."""
+        while not self._stop.wait(REARM_INTERVAL_S):
+            if self._loading:
+                continue
+            try:
+                with self._hotkey_lock:
+                    self.hotkey.rearm_if_idle()
+            except Exception:
+                traceback.print_exc()
+
     def shutdown(self):
+        self._stop.set()
         self.hotkey.stop()
         self._queue.put(None)
         self.source.close()
@@ -215,11 +251,12 @@ class App:
     def apply_hotkey(self, spec: str, mode: str):
         """Swap the global hotkey live. Caller must have validated spec."""
         new = HotkeyListener(spec, mode, self._on_activate, self._on_deactivate)
-        old = self.hotkey
-        new.start()
-        self.hotkey = new
-        if old is not None:
-            old.stop()
+        with self._hotkey_lock:
+            old = self.hotkey
+            new.start()
+            self.hotkey = new
+            if old is not None:
+                old.stop()
         self.cfg.hotkey = spec
         self.cfg.mode = mode
         self._emit("READY", self._ready_detail())
@@ -239,6 +276,13 @@ class App:
         def work():
             self._loading = True
             self._emit("LOADING", f"loading {Path(model_dir).name} on {device} ...")
+            # The genai Whisper ctor holds the GIL for the whole compile
+            # (1.3s cached, minutes cold): one keypress during that stalls the
+            # low-level hook past Windows' timeout and gets it silently
+            # removed, killing the hotkey until restart. Unhook for the
+            # duration - _loading already blocks activation anyway.
+            with self._hotkey_lock:
+                self.hotkey.stop()
             try:
                 t = build_transcriber(self.cfg, device=device, model_dir=model_dir)
             except Exception as e:
@@ -249,5 +293,7 @@ class App:
                 self._emit("READY", self._ready_detail())
             finally:
                 self._loading = False
+                with self._hotkey_lock:
+                    self.hotkey.start()  # re-read: apply_hotkey may have swapped it
 
         threading.Thread(target=work, daemon=True).start()

@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 from ezstt import __version__, audio, paths
-from ezstt.app import App
+from ezstt.app import App, console_printer
 from ezstt.config import CHOICES, DEFAULTS, raw_dict, save_config, validate_value
 from ezstt.hotkeys import parse_hotkey
 from ezstt.models import ModelManager
@@ -81,6 +81,15 @@ class Server:
         self._state = state
         self._send({"event": "state", "state": state, "detail": detail})
 
+    @staticmethod
+    def _log_state(state, detail):
+        """State transitions -> stderr -> engine.log, so 'it cut off' reports
+        come with evidence (timestamps, capture durations). The transcript
+        itself stays out of the log."""
+        if state == "INJECTED":
+            detail = "(text redacted)"
+        console_printer(state, detail)
+
     # -- boot ------------------------------------------------------------------
 
     def run(self):
@@ -100,6 +109,7 @@ class Server:
             source = _DeadSource()
         app = App(self.cfg, source, None)
         app.subscribe(self._on_state)
+        app.subscribe(self._log_state)
         have_model = is_model_dir(self.cfg.model_dir)
         if have_model:
             app._loading = True  # block the hotkey until the swap below lands
@@ -113,7 +123,10 @@ class Server:
         interval = 1.0 / LEVEL_HZ
         while not self._shutdown.is_set():
             app = self.app
-            if app is None or not (self._state == "LISTENING" or self._preview):
+            # gate on the capture flag, not the state label: a stale result
+            # flash landing mid-hold (worker lags the hotkey thread) would
+            # otherwise freeze the pump for the rest of that hold
+            if app is None or not (app.is_capturing or self._preview):
                 self._shutdown.wait(IDLE_POLL_S)  # idle: don't wake at 30 Hz
                 continue
             level = float(getattr(app.source, "level", 0.0))

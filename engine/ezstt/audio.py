@@ -1,10 +1,15 @@
 """Microphone capture: 16 kHz mono float32, buffered only while active."""
 
 import threading
+import time
 import wave
 
 import numpy as np
 import sounddevice as sd
+
+_STALL_REOPEN_S = 1.0   # no callback for this long = the stream is dead
+_REOPEN_RETRY_S = 5.0   # failed-reopen backoff (device unplugged, ...)
+_WATCHDOG_TICK_S = 1.0
 
 
 class MicSource:
@@ -14,6 +19,12 @@ class MicSource:
     on each hotkey press costs 100-300 ms and clips the start of the utterance.
     While not capturing, incoming frames are discarded immediately - nothing is
     stored. Set keep_open=False to open the device only while the key is held.
+
+    A watchdog thread owns stream liveness: WASAPI streams silently stop
+    delivering callbacks on device sleep / Bluetooth profile switches, which
+    would freeze the buffer mid-dictation (losing the tail) or leave the next
+    capture empty. The watchdog reopens a stalled stream within ~1 s; stop()
+    logs any shortfall it couldn't cover.
     """
 
     def __init__(self, sample_rate=16000, device=None, keep_open=True):
@@ -26,8 +37,12 @@ class MicSource:
         self._chunks = []
         self._lock = threading.Lock()
         self._stream = None
+        self._last_frame = time.monotonic()  # last callback; liveness signal
+        self._capture_t0 = time.monotonic()
+        self._closed = threading.Event()
         if keep_open:
             self._stream = self._open_stream()
+        threading.Thread(target=self._watchdog, daemon=True).start()
 
     @classmethod
     def from_config(cls, cfg) -> "MicSource":
@@ -43,9 +58,11 @@ class MicSource:
             callback=self._callback,
         )
         stream.start()
+        self._last_frame = time.monotonic()  # fresh grace period for callbacks
         return stream
 
     def _callback(self, indata, frames, time_info, status):
+        self._last_frame = time.monotonic()
         if self._capturing:
             with self._lock:
                 if self._capturing:
@@ -65,26 +82,69 @@ class MicSource:
         elif not on and not self.keep_open and not self._capturing:
             self.close()
 
+    def _watchdog(self):
+        # sole caller of _ensure_alive: single writer for stream swaps, and
+        # never the hook thread (a reopen costs 100-300 ms of device I/O)
+        while not self._closed.wait(_WATCHDOG_TICK_S):
+            try:
+                self._ensure_alive()
+            except Exception as e:
+                print(f"[audio] watchdog: {e}")
+
+    def _ensure_alive(self):
+        """Reopen the stream if it stopped delivering callbacks (device sleep,
+        Bluetooth profile switch, driver reset). Costs one property read when
+        healthy."""
+        stream = self._stream
+        if stream is not None:
+            if stream.active and time.monotonic() - self._last_frame < _STALL_REOPEN_S:
+                return
+            print(f"[audio] input stream stalled "
+                  f"({time.monotonic() - self._last_frame:.1f}s without frames); reopening")
+            try:
+                stream.abort()
+                stream.close()
+            except Exception:
+                pass
+            self._stream = None
+        elif not (self.keep_open or self._capturing or self.monitor):
+            return  # closed on purpose (keep_open=False, idle)
+        elif time.monotonic() - self._last_frame < _REOPEN_RETRY_S:
+            return  # recent failed attempt; don't hammer a missing device
+        try:
+            self._stream = self._open_stream()  # stamps _last_frame
+        except Exception as e:
+            print(f"[audio] reopen failed: {e}")
+            self._last_frame = time.monotonic()  # backoff until the next retry
+
     def start(self):
         if self._stream is None:
             self._stream = self._open_stream()
         with self._lock:
             self._chunks = []
             self._capturing = True
+            self._capture_t0 = time.monotonic()
 
     def stop(self) -> np.ndarray:
         with self._lock:
             self._capturing = False
             chunks, self._chunks = self._chunks, []
+            held = time.monotonic() - self._capture_t0
         if not self.keep_open and self._stream is not None:
             self._stream.stop()
             self._stream.close()
             self._stream = None
-        if not chunks:
-            return np.zeros(0, dtype=np.float32)
-        return np.concatenate(chunks)
+        samples = np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)
+        delivered = len(samples) / self.sample_rate
+        if held - delivered > 1.0:
+            # capture-loss diagnostic: the stream stopped delivering
+            # mid-recording for longer than the watchdog could hide
+            print(f"[audio] captured {delivered:.1f}s over a {held:.1f}s hold - "
+                  f"the input stream stalled mid-recording")
+        return samples
 
     def close(self):
+        self._closed.set()
         if self._stream is not None:
             self._stream.stop()
             self._stream.close()
