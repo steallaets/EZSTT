@@ -9,6 +9,7 @@ import sounddevice as sd
 
 _STALL_REOPEN_S = 1.0   # no callback for this long = the stream is dead
 _REOPEN_RETRY_S = 5.0   # failed-reopen backoff (device unplugged, ...)
+_REOPEN_LOG_EVERY_S = 600.0  # identical reopen failures: one recap line per 10 min
 _WATCHDOG_TICK_S = 1.0
 
 
@@ -19,6 +20,11 @@ class MicSource:
     on each hotkey press costs 100-300 ms and clips the start of the utterance.
     While not capturing, incoming frames are discarded immediately - nothing is
     stored. Set keep_open=False to open the device only while the key is held.
+
+    Taps (add_tap/remove_tap) receive every block regardless of capturing -
+    the continuous feed behind streaming session. A tap runs on the PortAudio
+    thread and must only hand the block off (queue.put_nowait); taps keep
+    the stream open like keep_open does.
 
     A watchdog thread owns stream liveness: WASAPI streams silently stop
     delivering callbacks on device sleep / Bluetooth profile switches, which
@@ -35,13 +41,22 @@ class MicSource:
         self.monitor = False  # keep .level updating while idle (settings mic preview)
         self._capturing = False
         self._chunks = []
+        self._taps = ()  # copy-on-write tuple: the callback iterates it lock-free
         self._lock = threading.Lock()
         self._stream = None
         self._last_frame = time.monotonic()  # last callback; liveness signal
         self._capture_t0 = time.monotonic()
         self._closed = threading.Event()
+        self._reopen_failures = 0  # consecutive failed reopens (log dedupe)
+        self._reopen_err = None
+        self._reopen_logged_at = 0.0
         if keep_open:
-            self._stream = self._open_stream()
+            try:
+                self._stream = self._open_stream()
+            except Exception as e:
+                # not fatal: the watchdog keeps retrying (device busy, ...)
+                print(f"[audio] open failed: {e}; retrying in the background")
+                self._last_frame = time.monotonic()  # arm the retry backoff
         threading.Thread(target=self._watchdog, daemon=True).start()
 
     @classmethod
@@ -56,6 +71,7 @@ class MicSource:
             dtype="float32",
             device=self.device,
             callback=self._callback,
+            extra_settings=_wasapi_extra(self.device),
         )
         stream.start()
         self._last_frame = time.monotonic()  # fresh grace period for callbacks
@@ -63,24 +79,48 @@ class MicSource:
 
     def _callback(self, indata, frames, time_info, status):
         self._last_frame = time.monotonic()
-        if self._capturing:
-            with self._lock:
-                if self._capturing:
-                    self._chunks.append(indata[:, 0].copy())
-        if self._capturing or self.monitor:
-            rms = float(np.sqrt(np.mean(np.square(indata[:, 0]))))
-            # raw RMS, fast attack / slow decay; display scaling is the UI's job
-            self.level = max(rms, self.level * 0.7)
+        taps = self._taps
+        if self._capturing or taps:
+            block = indata[:, 0].copy()
+            if self._capturing:
+                with self._lock:
+                    if self._capturing:
+                        self._chunks.append(block)
+            for tap in taps:
+                tap(block)
+        if self._capturing or self.monitor or taps:
+            self.level = smooth_level(self.level, indata[:, 0])
         else:
             self.level = 0.0
+
+    def _wanted(self) -> bool:
+        """Whether something needs the stream open right now."""
+        return bool(self.keep_open or self._capturing or self.monitor or self._taps)
 
     def set_monitor(self, on: bool):
         """Level metering while not capturing; opens the stream if needed."""
         self.monitor = on
         if on and self._stream is None:
             self._stream = self._open_stream()
-        elif not on and not self.keep_open and not self._capturing:
-            self.close()
+        elif not on and not self._wanted():
+            self._close_stream()
+
+    def add_tap(self, fn):
+        """Feed every block (float32 mono, callback-sized) to fn from now on."""
+        self._taps = (*self._taps, fn)
+        if self._stream is None:
+            self._stream = self._open_stream()
+
+    def remove_tap(self, fn):
+        self._taps = tuple(t for t in self._taps if t is not fn)
+        if not self._wanted():
+            self._close_stream()
+
+    def _close_stream(self):
+        if self._stream is not None:
+            self._stream.stop()
+            self._stream.close()
+            self._stream = None
 
     def _watchdog(self):
         # sole caller of _ensure_alive: single writer for stream swaps, and
@@ -107,15 +147,34 @@ class MicSource:
             except Exception:
                 pass
             self._stream = None
-        elif not (self.keep_open or self._capturing or self.monitor):
+        elif not self._wanted():
             return  # closed on purpose (keep_open=False, idle)
         elif time.monotonic() - self._last_frame < _REOPEN_RETRY_S:
             return  # recent failed attempt; don't hammer a missing device
         try:
             self._stream = self._open_stream()  # stamps _last_frame
         except Exception as e:
-            print(f"[audio] reopen failed: {e}")
+            self._log_reopen_failure(str(e))
             self._last_frame = time.monotonic()  # backoff until the next retry
+            return
+        if self._reopen_failures:
+            print(f"[audio] input stream reopened after "
+                  f"{self._reopen_failures} failed attempts")
+            self._reopen_failures = 0
+            self._reopen_err = None
+
+    def _log_reopen_failure(self, err: str):
+        # one line per distinct error, then a recap every 10 min: a device
+        # that never opens is retried every 5 s and once wrote 500k identical
+        # lines (83 MB of engine.log)
+        self._reopen_failures += 1
+        now = time.monotonic()
+        if err == self._reopen_err and now - self._reopen_logged_at < _REOPEN_LOG_EVERY_S:
+            return
+        recap = f" (attempt {self._reopen_failures})" if err == self._reopen_err else ""
+        print(f"[audio] reopen failed: {err}{recap}")
+        self._reopen_err = err
+        self._reopen_logged_at = now
 
     def start(self):
         if self._stream is None:
@@ -130,10 +189,8 @@ class MicSource:
             self._capturing = False
             chunks, self._chunks = self._chunks, []
             held = time.monotonic() - self._capture_t0
-        if not self.keep_open and self._stream is not None:
-            self._stream.stop()
-            self._stream.close()
-            self._stream = None
+        if not self._wanted():
+            self._close_stream()
         samples = np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)
         delivered = len(samples) / self.sample_rate
         if held - delivered > 1.0:
@@ -152,13 +209,21 @@ class MicSource:
 
 
 class WavSource:
-    """Test stand-in for the mic: 'recording' yields the samples of a WAV file."""
+    """Test stand-in for the mic: 'recording' yields the samples of a WAV file.
+
+    Taps get the file replayed on a loop in 80 ms blocks at real time with
+    0.5 s of silence between repeats - a streaming-session stand-in for the
+    protocol tests."""
+
+    _BLOCK = 1280
 
     def __init__(self, path, sample_rate=16000):
         self.sample_rate = sample_rate
         self.level = 0.0
         self._samples = load_wav_mono(path, sample_rate)
         self._path = str(path)
+        self._taps = ()
+        self._replay = None  # (thread, stop event) while any tap is attached
 
     def start(self):
         pass
@@ -167,13 +232,67 @@ class WavSource:
         return self._samples
 
     def close(self):
-        pass
+        self._taps = ()
+        self._stop_replay()
+
+    def add_tap(self, fn):
+        self._taps = (*self._taps, fn)
+        if self._replay is None:
+            stop = threading.Event()
+            thread = threading.Thread(target=self._replay_loop, args=(stop,), daemon=True)
+            self._replay = (thread, stop)
+            thread.start()
+
+    def remove_tap(self, fn):
+        self._taps = tuple(t for t in self._taps if t is not fn)
+        if not self._taps:
+            self._stop_replay()
+
+    def _stop_replay(self):
+        if self._replay is not None:
+            self._replay[1].set()
+            self._replay = None
+
+    def _replay_loop(self, stop):
+        gap = np.zeros(int(self.sample_rate * 0.5), dtype=np.float32)
+        loop = np.concatenate([self._samples, gap])
+        period = self._BLOCK / self.sample_rate
+        pos, t_next = 0, time.monotonic()
+        while not stop.is_set():
+            block = loop[pos:pos + self._BLOCK]
+            pos = (pos + self._BLOCK) % len(loop)
+            if len(block) < self._BLOCK:  # wrap: pad the last partial block
+                block = np.concatenate([block, np.zeros(self._BLOCK - len(block), np.float32)])
+            self.level = smooth_level(self.level, block)
+            for tap in self._taps:
+                tap(block)
+            t_next += period
+            delay = t_next - time.monotonic()
+            if delay > 0:
+                stop.wait(delay)
 
 
 def _wasapi_hostapi() -> int | None:
     for i, api in enumerate(sd.query_hostapis()):
         if "wasapi" in api["name"].lower():
             return i
+    return None
+
+
+def _wasapi_extra(device):
+    """Extra stream settings when `device` is a WASAPI endpoint, else None.
+
+    WASAPI shared-mode streams reject rates the endpoint doesn't run at
+    natively (a 48 kHz-only mic won't open at 16 kHz, PaErrorCode -9997);
+    auto_convert asks the WASAPI engine to resample. Named device selection
+    always resolves to WASAPI entries (list_input_devices), so without this
+    any 48 kHz-native mic picked by name fails to open."""
+    try:
+        index = device if device is not None else sd.default.device[0]
+        if sd.query_devices(index)["hostapi"] == _wasapi_hostapi():
+            return sd.WasapiSettings(auto_convert=True)
+    except Exception:
+        pass
     return None
 
 
@@ -224,6 +343,26 @@ def format_input_devices() -> str:
     return "\n".join(lines) or "  (no input devices found)"
 
 
+def smooth_level(level: float, block: np.ndarray) -> float:
+    """The level meters' raw RMS with fast attack / slow decay; display
+    scaling is the UI's job."""
+    return max(float(np.sqrt(np.mean(np.square(block)))), level * 0.7)
+
+
+RMS_FRAME_S = 0.032  # the speech gate's frame
+
+
+def frame_rms(samples: np.ndarray, sample_rate: int) -> np.ndarray:
+    """Per-frame RMS over RMS_FRAME_S frames, mic DC offset removed (a
+    trailing partial frame is dropped)."""
+    frame = max(1, int(sample_rate * RMS_FRAME_S))
+    usable = len(samples) - len(samples) % frame
+    if usable == 0:
+        return np.zeros(0, dtype=np.float32)
+    frames = (samples[:usable] - float(samples.mean())).reshape(-1, frame)
+    return np.sqrt(np.mean(np.square(frames), axis=1))
+
+
 def voiced_seconds(samples: np.ndarray, sample_rate: int, rms_threshold: float) -> float:
     """Seconds of audio whose 32 ms frames exceed the RMS threshold.
 
@@ -231,16 +370,8 @@ def voiced_seconds(samples: np.ndarray, sample_rate: int, rms_threshold: float) 
     "Thank you." when given silence, so silent recordings must never
     reach the model.
     """
-    if len(samples) == 0:
-        return 0.0
-    samples = samples - float(samples.mean())  # remove mic DC offset
-    frame = max(1, int(sample_rate * 0.032))
-    usable = len(samples) - len(samples) % frame
-    if usable == 0:
-        return 0.0
-    frames = samples[:usable].reshape(-1, frame)
-    rms = np.sqrt(np.mean(np.square(frames), axis=1))
-    return float(np.count_nonzero(rms > rms_threshold)) * frame / sample_rate
+    rms = frame_rms(samples, sample_rate)
+    return float(np.count_nonzero(rms > rms_threshold)) * RMS_FRAME_S
 
 
 def load_wav_mono(path, target_rate) -> np.ndarray:

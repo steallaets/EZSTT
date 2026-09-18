@@ -4,16 +4,24 @@
 // hotkey must not half-apply).
 
 import {
+  DEFAULT_SILENCE_THRESHOLD,
   engineRequest,
+  formatClock,
   LEVEL_DISPLAY_GAIN,
   levelToTrack,
   onEngineEvent,
   quitApp,
+  sessionStartedAt,
   type ConfigPayload,
   type EngineError,
+  type ForwardStatus,
+  type StreamEvent,
+  type StreamSession,
+  type StreamStatus,
 } from "./shared/protocol";
 import { invoke } from "@tauri-apps/api/core";
 import { Dropdown } from "./shared/dropdown";
+import { mountPill, type Pill } from "./shared/pill";
 
 type Cfg = Record<string, unknown>;
 
@@ -160,13 +168,13 @@ const thresholdValue = $("threshold-value");
 let lastLevel = 0;
 
 function renderThreshold() {
-  const thr = Number(cfg.silence_threshold ?? 0.0045);
+  const thr = Number(cfg.silence_threshold ?? DEFAULT_SILENCE_THRESHOLD);
   meterMarker.style.left = `${levelToTrack(thr) * 100}%`;
   thresholdValue.textContent = `gate: ${thr.toFixed(4)} rms`;
 }
 
 function renderLevel() {
-  const thr = Number(cfg.silence_threshold ?? 0.0045);
+  const thr = Number(cfg.silence_threshold ?? DEFAULT_SILENCE_THRESHOLD);
   meterFill.style.width = `${levelToTrack(lastLevel) * 100}%`;
   meterFill.classList.toggle("voiced", lastLevel > thr);
 }
@@ -196,24 +204,47 @@ meter.addEventListener("pointerup", () => (meterDragging = false));
 const hotkeyInput = $<HTMLInputElement>("hotkey");
 const hotkeyError = $("hotkey-error");
 
-async function applyHotkey() {
-  const spec = hotkeyInput.value.trim().toLowerCase();
-  if (!spec || spec === cfg.hotkey) return;
-  try {
-    const payload = await engineRequest<ConfigPayload>("set_config", { hotkey: spec });
-    cfg = payload.config;
-    hotkeyError.hidden = true;
-    showSaved();
-  } catch (e) {
-    hotkeyError.textContent = (e as EngineError).message;
-    hotkeyError.hidden = false;
-  }
+// A text field that applies one config key on Enter/blur (never per
+// keystroke: a half-typed value must not half-apply). `parse` turns the
+// field into the value to send, or null to leave things as they are; on an
+// engine error the field reverts and `onError` shows the message.
+function bindCommitInput(
+  input: HTMLInputElement,
+  key: string,
+  parse: (raw: string) => unknown | null,
+  onError: (message: string) => void,
+) {
+  const apply = async () => {
+    const value = parse(input.value.trim());
+    if (value === null || value === cfg[key]) {
+      input.value = String(cfg[key] ?? "");
+      return;
+    }
+    try {
+      const payload = await engineRequest<ConfigPayload>("set_config", { [key]: value });
+      cfg = payload.config;
+      showSaved();
+    } catch (e) {
+      input.value = String(cfg[key] ?? "");
+      onError((e as EngineError).message);
+    }
+  };
+  input.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") input.blur();
+  });
+  input.addEventListener("blur", () => void apply());
+  return apply;
 }
 
-hotkeyInput.addEventListener("keydown", (ev) => {
-  if (ev.key === "Enter") hotkeyInput.blur();
+const applyHotkey = bindCommitInput(hotkeyInput, "hotkey",
+  (raw) => (raw ? raw.toLowerCase() : null),
+  (message) => {
+    hotkeyError.textContent = message;
+    hotkeyError.hidden = false;
+  });
+hotkeyInput.addEventListener("input", () => {
+  hotkeyError.hidden = true;
 });
-hotkeyInput.addEventListener("blur", () => void applyHotkey());
 
 // preset picker: same custom menu the dropdowns use (datalist popups can't be styled)
 const hotkeyCombo = $("hotkey-combo");
@@ -253,7 +284,7 @@ interface ModelEntry {
   description: string;
   size_bytes: number | null;
   recommended: boolean;
-  type?: string; // "whisper" | "parakeet-tdt"
+  type?: string; // "whisper" | "parakeet-unified"
   status: "not_installed" | "downloading" | "installed" | "broken";
   path: string | null;
   active: boolean;
@@ -469,6 +500,7 @@ function syncControls() {
   setSeg("injection_method", String(cfg.injection_method ?? "paste"));
   setSeg("device", String(cfg.device ?? "NPU"));
   $<HTMLInputElement>("overlay").checked = cfg.overlay !== false;
+  setPlacement(String(cfg.overlay_placement ?? "bottom"));
   $<HTMLInputElement>("keep_mic_open").checked = cfg.keep_mic_open !== false;
   $<HTMLInputElement>("restore_clipboard").checked = cfg.restore_clipboard !== false;
   for (const [key, set] of Object.entries(sliderSetters)) {
@@ -480,6 +512,15 @@ function syncControls() {
   langDd.value = String(cfg.language ?? "en");
   updateInjectionRows(cfg.injection_method !== "type");
   if (!meterDragging) renderThreshold();
+  $<HTMLInputElement>("stream_save_audio").checked = cfg.stream_save_audio === true;
+  $<HTMLInputElement>("forward_enabled").checked = cfg.forward_enabled === true;
+  for (const key of ["forward_url", "forward_token", "forward_device"] as const) {
+    const input = $<HTMLInputElement>(key);
+    if (document.activeElement !== input) input.value = String(cfg[key] ?? "");
+  }
+  for (const row of document.querySelectorAll<HTMLElement>(".forward-row")) {
+    row.classList.toggle("disabled", cfg.forward_enabled !== true);
+  }
 }
 
 let lastModelDir: string | undefined;
@@ -502,7 +543,7 @@ let prevState = "";
 
 function setState(state: string, detail: string) {
   stateChip.dataset.state = state;
-  stateChip.textContent = detail ? `${state} — ${detail}` : state;
+  stateChip.textContent = detail ? `${state} · ${detail}` : state;
   prevState = state;
 }
 
@@ -517,6 +558,81 @@ seg("injection_method", [["paste", "Paste"], ["type", "Type"]], (v) => {
 bindToggle("overlay");
 bindToggle("keep_mic_open");
 bindToggle("restore_clipboard");
+
+/* ---- overlay placement: live previews as the picker ------------------------ */
+
+// The island is solid black to pass for part of the bar, so opacity is moot
+// there.
+function setPlacement(value: string) {
+  for (const card of document.querySelectorAll<HTMLElement>(".placement-card")) {
+    card.setAttribute("aria-checked", String(card.dataset.value === value));
+  }
+  $("row-overlay-opacity").classList.toggle("disabled", value === "island");
+}
+for (const card of document.querySelectorAll<HTMLElement>(".placement-card")) {
+  const pick = () => {
+    setPlacement(card.dataset.value!);
+    save("overlay_placement", card.dataset.value);
+  };
+  card.addEventListener("click", pick);
+  card.addEventListener("keydown", (ev) => {
+    if (ev.key === " " || ev.key === "Enter") {
+      ev.preventDefault();
+      pick();
+    }
+  });
+}
+
+// each preview runs the real pill through a scripted dictation on loop, with
+// a synthetic voice on the meter
+{
+  const demos: Pill[] = Array.from(
+    document.querySelectorAll<HTMLElement>(".pill-stage[data-demo]"),
+    (stage) => mountPill(stage),
+  );
+  let phase = 0;
+  setInterval(() => {
+    phase += 0.12;
+    const talking = Math.sin(phase * 0.55) > -0.35;
+    // a conversational level: a stretch above the gate, never pinned at full flare
+    const level = talking ? 0.004 + Math.abs(Math.sin(phase * 3.1)) * 0.012 + Math.random() * 0.003 : 0.0015;
+    for (const d of demos) d.setLevel(level);
+  }, 120);
+  const play = () => {
+    if (document.hidden) return;
+    for (const d of demos) {
+      d.onState("LISTENING");
+      setTimeout(() => d.onState("TRANSCRIBING"), 1700);
+      setTimeout(() => {
+        d.onState("INJECTED");
+        d.onState("READY");
+      }, 2500);
+    }
+  };
+  setTimeout(play, 400);
+  setInterval(play, 5200);
+  // the mock visualizer idles like the real one (tiny dots) and stirs a little
+  const viz = Array.from(document.querySelectorAll<HTMLElement>(".scene-island .viz i"));
+  setInterval(() => {
+    if (document.hidden) return;
+    for (const b of viz) b.style.transform = `scaleY(${(0.12 + Math.random() * 0.25).toFixed(2)})`;
+  }, 180);
+  // camera: follow the wing's width (minus the 14px it tucks under the island)
+  // so the joined hull stays centered; CSS eases the pan
+  const cam = document.querySelector<HTMLElement>(".scene-island .cam");
+  const wing = cam?.querySelector<HTMLElement>(".pill");
+  if (cam && wing) {
+    let last = "";
+    setInterval(() => {
+      const out = wing.classList.contains("visible") ? Math.max(0, wing.offsetWidth - 14) : 0;
+      const next = `${out}px`;
+      if (next !== last) {
+        last = next;
+        cam.style.setProperty("--wing", next);
+      }
+    }, 60);
+  }
+}
 
 bindSlider("overlay_opacity", (v) => `${Math.round(v * 100)}%`);
 bindSlider("min_speech_s", (v) => `${v.toFixed(2)} s`);
@@ -577,6 +693,11 @@ $("author-link").addEventListener("click", (ev) => {
   ev.preventDefault();
   invoke("open_author_url").catch(() => {});
 });
+$("yasb-guide-link").addEventListener("click", (ev) => {
+  ev.preventDefault();
+  ev.stopPropagation(); // reading the guide must not pick the placement
+  invoke("open_yasb_guide_url").catch(() => {});
+});
 
 // dictation test box: the engine injects at the focused control, so the box
 // needs no wiring beyond a Clear button
@@ -585,6 +706,161 @@ $("clear-test").addEventListener("click", () => {
   box.value = "";
   box.focus();
 });
+
+/* ---- streaming session ------------------------------------------------------ */
+
+const streamGroup = document.querySelector<HTMLElement>(".stream-group")!;
+const streamState = $("stream-state");
+const streamTimer = $("stream-timer");
+const streamTitle = $<HTMLInputElement>("stream-title");
+const streamToggle = $<HTMLButtonElement>("stream-toggle");
+const streamLive = $("stream-live");
+const streamCommitted = $("stream-committed");
+const streamTentative = $("stream-tentative");
+const streamLast = $("stream-last");
+
+let streamLiveNow = false;
+let streamStartedAt = 0; // ms epoch, derived from stream_status.elapsed_s
+
+function renderStream(session: StreamSession | null) {
+  streamGroup.classList.toggle("live", streamLiveNow);
+  streamToggle.textContent = streamLiveNow ? "Stop" : "Start";
+  streamToggle.disabled = false;
+  if (streamLiveNow) {
+    streamState.textContent = session?.title ? `Recording: ${session.title}` : "Recording";
+    streamTimer.textContent = formatClock((Date.now() - streamStartedAt) / 1000);
+  } else {
+    streamState.textContent = "Not recording";
+    streamTimer.textContent = "";
+  }
+}
+
+setInterval(() => {
+  if (streamLiveNow) streamTimer.textContent = formatClock((Date.now() - streamStartedAt) / 1000);
+}, 1000);
+
+// The live pane shows the newest text only: the box is six lines tall and
+// Blink relayouts the whole block on every change, which grows with the
+// session (measured ~4 ms per update at 90 min of text, 24x less capped)
+const LIVE_PANE_CHARS = 4000;
+let liveText = "";       // committed text shown, capped to the tail
+let liveTentative = "";
+
+function renderLive() {
+  const atBottom =
+    streamLive.scrollHeight - streamLive.scrollTop - streamLive.clientHeight < 24;
+  streamCommitted.textContent = liveText;
+  streamTentative.textContent = liveText ? liveTentative : liveTentative.trimStart();
+  streamGroup.classList.toggle("has-text", liveText.length + liveTentative.length > 0);
+  if (atBottom) streamLive.scrollTop = streamLive.scrollHeight;
+}
+
+function appendLive(committed: string | null, tentative: string | null) {
+  if (committed !== null) {
+    // the very first piece starts with its word-boundary space; drop it
+    liveText += liveText ? committed : committed.trimStart();
+    if (liveText.length > LIVE_PANE_CHARS * 1.5) liveText = "…" + liveText.slice(-LIVE_PANE_CHARS);
+  }
+  if (tentative !== null) {
+    if (tentative === liveTentative && committed === null) return; // silence: unchanged
+    liveTentative = tentative;
+  }
+  renderLive();
+}
+
+function resetLive(text = "", tentative = "") {
+  liveText = liveTentative = "";
+  appendLive(text, tentative);
+}
+
+function summarize(session: StreamSession | undefined) {
+  if (!session) return;
+  const bits = [`Saved: ${session.title || session.id}`];
+  if (session.duration_s != null) bits.push(formatClock(session.duration_s));
+  if (session.words != null) bits.push(`${session.words.toLocaleString()} words`);
+  streamLast.textContent = bits.join(" · ") + (session.error ? ` · ${session.error}` : "");
+}
+
+function onStreamEvent(e: StreamEvent) {
+  if (e.kind === "started") {
+    streamLiveNow = true;
+    streamStartedAt = Date.now();
+    streamLast.textContent = "";
+    resetLive();
+    renderStream(e.session ?? null);
+  } else if (e.kind === "committed") {
+    appendLive(e.text ?? "", null);
+  } else if (e.kind === "tentative") {
+    appendLive(null, e.text ?? "");
+  } else if (e.kind === "stopped" || e.kind === "error") {
+    streamLiveNow = false;
+    appendLive(null, "");
+    renderStream(null);
+    summarize(e.session);
+    if (e.kind === "error" && e.message) showError(e.message);
+  }
+}
+
+function applyStreamStatus(s: StreamStatus) {
+  streamLiveNow = s.live;
+  streamStartedAt = sessionStartedAt(s);
+  resetLive(s.live ? s.text : "", s.live ? s.tentative : "");
+  renderStream(s.session);
+  if (!s.live) summarize(s.session ?? undefined);
+  renderForward(s.forward);
+}
+
+streamToggle.addEventListener("click", async () => {
+  streamToggle.disabled = true; // the stream event re-enables it
+  try {
+    if (streamLiveNow) {
+      await engineRequest("stream_stop");
+    } else {
+      await engineRequest("stream_start", { title: streamTitle.value.trim() });
+      streamTitle.value = "";
+    }
+  } catch (e) {
+    showError(e as EngineError);
+    streamToggle.disabled = false;
+  }
+});
+streamTitle.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter" && !streamLiveNow) streamToggle.click();
+});
+
+$("open-transcripts").addEventListener("click", () => {
+  invoke("open_transcripts_dir").catch((e) => showError(String(e)));
+});
+
+bindToggle("stream_save_audio");
+
+/* ---- forward to a server ---------------------------------------------------- */
+
+bindToggle("forward_enabled");
+bindCommitInput($<HTMLInputElement>("forward_url"), "forward_url",
+  (raw) => raw.replace(/\/+$/, ""), showError);
+bindCommitInput($<HTMLInputElement>("forward_token"), "forward_token", (raw) => raw, showError);
+bindCommitInput($<HTMLInputElement>("forward_device"), "forward_device", (raw) => raw, showError);
+
+function renderForward(f: ForwardStatus | undefined) {
+  const el = $("forward-status");
+  if (!f || !f.enabled || f.state === "disabled") {
+    el.textContent = "Off.";
+    el.className = "";
+    return;
+  }
+  const where = f.url ? ` ${f.url}` : "";
+  if (f.state === "connected") {
+    el.textContent = `Connected to${where} as ${f.device}${f.acked_seq ? ` (synced ${f.acked_seq} segments)` : ""}.`;
+    el.className = "connected";
+  } else if (f.state === "error") {
+    el.textContent = `Cannot reach${where}: ${f.error ?? "error"}. Retrying.`;
+    el.className = "error";
+  } else {
+    el.textContent = `Connecting to${where}…`;
+    el.className = "";
+  }
+}
 
 /* ---- boot -------------------------------------------------------------------- */
 
@@ -601,7 +877,7 @@ async function loadLists() {
       "list_mics");
     // display-only shortening: drop the trailing "(driver/host API)" blurb, but
     // fall back to the full name when two mics would collapse to the same label
-    // (option values must stay raw — the engine matches config by substring)
+    // (option values must stay raw; the engine matches config by substring)
     const stripParen = (n: string) => {
       const s = n.replace(/\s*\([^()]*\)\s*$/, "").trim();
       return s.length >= 3 ? s : n;
@@ -645,6 +921,10 @@ onEngineEvent((e) => {
     applyPayload(e as unknown as ConfigPayload);
   } else if (e.event === "download") {
     onDownloadEvent(e);
+  } else if (e.event === "stream") {
+    onStreamEvent(e as StreamEvent);
+  } else if (e.event === "forward") {
+    renderForward(e as unknown as ForwardStatus);
   }
 });
 
@@ -660,6 +940,8 @@ void (async () => {
     // config first: it populates every control except the mic/device lists
     applyPayload(await engineRequest<ConfigPayload>("get_config"));
   } catch { /* config event will arrive when the engine is up */ }
+  // a recording may already be running (window reopened mid-session)
+  engineRequest<StreamStatus>("stream_status").then(applyStreamStatus, () => {});
   await loadLists();
   syncControls(); // mic/device options exist now; re-apply the selection
 })();

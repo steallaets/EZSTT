@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod applog;
 mod autostart;
 mod engine;
 mod overlay;
@@ -55,6 +56,45 @@ fn open_credits_url() -> Result<(), String> {
 #[tauri::command]
 fn open_author_url() -> Result<(), String> {
     open_url("https://github.com/aurickk")
+}
+
+/// Settings → Overlay placement → Top island: the yasb setup guide.
+#[tauri::command]
+fn open_yasb_guide_url() -> Result<(), String> {
+    open_url("https://github.com/aurickk/EZSTT/blob/main/docs/yasb/README.md")
+}
+
+/// Settings → Streaming → "Open transcripts folder". Zero-argument: the folder
+/// comes from the engine's config event (engine::transcripts_dir), never
+/// from the webview, and explorer gets it as a single argv entry (no cmd).
+#[tauri::command]
+fn open_transcripts_dir() -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let dir = engine::transcripts_dir().ok_or("the engine has not reported its data dir yet")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::process::Command::new("explorer")
+        .arg(&dir)
+        .creation_flags(engine::CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Tray → "Start/Stop streaming": one engine request off the main
+/// thread (request() blocks). The engine's `stream` event flips the item.
+pub fn stream_toggle(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let Some(engine) = app.try_state::<Arc<Engine>>() else {
+            return;
+        };
+        let cmd = if tray::is_recording() { "stream_stop" } else { "stream_start" };
+        if let Err(e) = engine.request(cmd, None) {
+            applog::log(&format!("tray {cmd} failed: {e}"));
+            // surface the reason (no model, mic missing, ...) where it can be read
+            open_settings(&app);
+        }
+    });
 }
 
 /// Graceful exit from anywhere: stop the engine off-thread, then exit.
@@ -119,24 +159,39 @@ fn main() {
             autostart::autostart_set,
             quit_app,
             open_credits_url,
-            open_author_url
+            open_author_url,
+            open_yasb_guide_url,
+            open_transcripts_dir,
+            overlay::overlay_pong
         ])
         .setup(|app| {
+            applog::log(&format!(
+                "EZSTT {} starting",
+                app.package_info().version
+            ));
             let engine = Arc::new(Engine::new());
             app.manage(engine.clone());
             tray::create_tray(app.handle())?;
             overlay::create_overlay(app.handle())?;
+            overlay::spawn_watchdog(app.handle().clone());
             engine::spawn_supervisor(app.handle().clone(), engine);
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("error while building EZSTT")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
+        .run(|app, event| match event {
+            tauri::RunEvent::ExitRequested { code: None, api, .. } => {
+                // tauri asks to exit when its last window is destroyed; this
+                // is a tray app whose overlay watchdog destroys and rebuilds
+                // windows. Only quit() (app.exit -> code Some) may end it.
+                api.prevent_exit();
+            }
+            tauri::RunEvent::Exit => {
                 // backstop: never leave an orphaned engine process behind
                 if let Some(engine) = app.try_state::<Arc<Engine>>() {
                     engine.shutdown();
                 }
             }
+            _ => {}
         });
 }

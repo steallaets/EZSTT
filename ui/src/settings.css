@@ -258,6 +258,167 @@ textarea {
   transition: color 120ms;
 }
 
+/* ---- streaming panel -------------------------------------------------------- */
+
+.group-hint {
+  padding: 8px 16px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.stream-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+}
+
+.stream-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.stream-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  min-width: 0;
+}
+
+.stream-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--border-strong);
+  flex: none;
+  transition: background 200ms;
+}
+
+.stream-group.live .stream-dot {
+  background: var(--error);
+  box-shadow: 0 0 6px var(--error-50);
+  animation: stream-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes stream-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.stream-timer {
+  font-variant-numeric: tabular-nums;
+}
+
+.stream-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+#stream-title {
+  font: inherit;
+  font-size: 13px;
+  width: 190px;
+  padding: 5px 10px;
+  color: var(--text);
+  background: var(--control-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  outline: none;
+  transition: border-color 120ms;
+}
+
+#stream-title:hover,
+#stream-title:focus {
+  border-color: var(--accent);
+}
+
+.stream-group.live #stream-title {
+  display: none; /* the title is fixed once the recording has started */
+}
+
+.stream-btn {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  min-width: 76px;
+  padding: 5px 14px;
+  color: var(--on-accent);
+  background: var(--accent);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 120ms, color 120ms, border-color 120ms;
+}
+
+.stream-btn:hover {
+  background: var(--accent-strong);
+}
+
+.stream-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.stream-group.live .stream-btn {
+  color: var(--error-text);
+  background: transparent;
+  border-color: var(--error-50);
+}
+
+.stream-group.live .stream-btn:hover {
+  background: var(--error-12);
+}
+
+/* the live transcript: committed text with the tentative tail in grey */
+.stream-live {
+  height: 116px;
+  overflow-y: auto;
+  user-select: text;
+  cursor: text;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  background: var(--control-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 10px 12px;
+}
+
+/* pieces concatenate verbatim (a leading space marks a word start), so the
+   spans keep their whitespace; the hint is ordinary prose */
+#stream-committed,
+.stream-live .tentative {
+  white-space: pre-wrap;
+}
+
+.stream-live .tentative {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.stream-group.live #stream-empty,
+.stream-group.has-text #stream-empty {
+  display: none;
+}
+
+.stream-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .link-btn:hover {
   color: var(--text);
 }
@@ -915,3 +1076,168 @@ button.danger:hover {
 .saved-tick.show {
   opacity: 1;
 }
+
+/* ---- overlay placement previews (General) ---------------------------------------- */
+
+/* two pickable cards, each a scaled-down scene with the real pill running in it
+   (shared/pill.css + pill.ts); the scene is the overlay window's 360x72 at 0.72 */
+.placement-picker {
+  display: grid !important; /* .row.stack .control is display:block */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.placement-card {
+  padding: 8px 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--control-bg);
+  cursor: pointer;
+  transition: border-color 120ms, background 120ms;
+}
+
+.placement-card:hover {
+  border-color: var(--border-strong);
+}
+
+.placement-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.placement-card[aria-checked="true"] {
+  border-color: var(--accent-strong);
+  background: var(--accent-10);
+}
+
+.placement-name {
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.placement-hint {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.placement-hint a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.placement-hint a:hover {
+  text-decoration: underline;
+}
+
+.scene-wrap {
+  width: 259px; /* 360 x 0.72 */
+  height: 52px;
+  margin: 0 auto;
+  overflow: hidden;
+  border-radius: 6px;
+}
+
+.scene {
+  position: relative;
+  width: 360px;
+  height: 72px;
+  transform-origin: top left;
+  transform: scale(0.72);
+  background: linear-gradient(135deg, #24304a, #1a2237 60%, #101623);
+}
+
+/* the yasb bar: rail + its center visualizer island, with the wing docked
+   where overlay.rs puts it (right end 48px left of the island's center) */
+.scene-island {
+  --viz-x: 50%; /* the bar's center group */
+}
+
+.scene-island .rail {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 4px;
+  background: #000;
+}
+
+/* the camera: the script sets --wing to the wing's width while it's out and
+   this pans by half of it, on the wing's own pop-out curve, so the joined
+   hull stays centered in the frame */
+.scene-island .cam {
+  position: absolute;
+  inset: 0;
+  translate: calc(var(--wing, 0px) / 2) 0;
+  transition: translate 340ms cubic-bezier(0.2, 1.2, 0.4, 1);
+}
+
+.scene-island .viz {
+  position: absolute;
+  top: 0;
+  left: var(--viz-x);
+  translate: -50% 0;
+  height: 40px;
+  padding: 0 14px;
+  background: #000;
+  border-radius: 0 0 16px 16px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.scene-island .viz::before,
+.scene-island .viz::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  width: 16px;
+  height: 16px;
+}
+
+.scene-island .viz::before {
+  right: 100%;
+  background: radial-gradient(circle at 0 100%, transparent 15.5px, #000 16px);
+}
+
+.scene-island .viz::after {
+  left: 100%;
+  background: radial-gradient(circle at 100% 100%, transparent 15.5px, #000 16px);
+}
+
+.scene-island .viz i {
+  width: 2px;
+  height: 16px;
+  border-radius: 1px;
+  background: #22d3ee;
+  transform: scaleY(0.12);
+  transition: transform 90ms linear;
+}
+
+.scene-island .pill-stage {
+  position: absolute;
+  top: 0;
+  left: calc(var(--viz-x) - 48px + 16px - 360px);
+  width: 360px;
+  height: 72px;
+}
+
+/* forwarding to a server */
+.text-input {
+  font: inherit;
+  font-size: 13px;
+  width: 260px;
+  max-width: 100%;
+  padding: 5px 10px;
+  color: var(--text);
+  background: var(--control-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  outline: none;
+  transition: border-color 0.12s;
+}
+.text-input:hover,
+.text-input:focus {
+  border-color: var(--accent);
+}
+#forward-status.connected { color: var(--success); }
+#forward-status.error { color: var(--error-text); }

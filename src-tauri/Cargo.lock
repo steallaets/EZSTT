@@ -968,7 +968,7 @@ dependencies = [
 
 [[package]]
 name = "ezstt"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -977,6 +977,8 @@ dependencies = [
  "tauri-plugin-autostart",
  "tauri-plugin-dialog",
  "tauri-plugin-single-instance",
+ "webview2-com",
+ "windows-core 0.61.2",
 ]
 
 [[package]]

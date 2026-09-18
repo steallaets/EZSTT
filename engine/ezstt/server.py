@@ -16,15 +16,18 @@ import threading
 import time
 from pathlib import Path
 
-from ezstt import __version__, audio, paths
+from ezstt import __version__, audio, paths, transcript
+from ezstt.forward import Forwarder
 from ezstt.app import App, console_printer
 from ezstt.config import CHOICES, DEFAULTS, raw_dict, save_config, validate_value
 from ezstt.hotkeys import parse_hotkey
 from ezstt.models import ModelManager
+from ezstt.stream import StreamController, StreamError
 from ezstt.transcriber import is_model_dir, model_type
 
 PROTOCOL_VERSION = 1
 LEVEL_HZ = 30
+STREAM_LEVEL_HZ = 15  # the pill samples its meter at ~16 Hz; 30 is wasted for hours
 IDLE_POLL_S = 0.25  # level-pump wake interval while nothing consumes levels
 
 
@@ -68,14 +71,23 @@ class Server:
         self._shutdown = threading.Event()
         self.app: App | None = None
         self.models = ModelManager(self._send, on_installed=self._model_installed)
+        # streaming mode: continuous transcription, optionally forwarded to a server
+        self.stream = StreamController(self._send, lambda: self.app, cfg)
+        self.forwarder: Forwarder | None = None
 
     # -- output --------------------------------------------------------------
 
     def _send(self, obj):
         line = json.dumps(obj, ensure_ascii=False)
         with self._out_lock:
-            self._out.write(line + "\n")
-            self._out.flush()
+            try:
+                self._out.write(line + "\n")
+                self._out.flush()
+            except OSError:
+                # the shell is gone (pipe closed) while a worker still emits
+                # - e.g. a recording flushing during shutdown; nothing to do
+                if not self._shutdown.is_set():
+                    raise
 
     def _on_state(self, state, detail):
         self._state = state
@@ -95,6 +107,7 @@ class Server:
     def run(self):
         self._send({"event": "hello", "version": __version__,
                     "protocol": PROTOCOL_VERSION})
+        self._restart_forwarder()
         self._emit_config()  # seeds the shell's tray tooltip and the webviews
         threading.Thread(target=self._boot, daemon=True).start()
         threading.Thread(target=self._level_pump, daemon=True).start()
@@ -104,6 +117,7 @@ class Server:
         try:
             source = self._make_source()
         except Exception as e:
+            print(f"[server] microphone unavailable, captures will be empty: {e}")
             self._send({"event": "state", "state": "ERROR",
                         "detail": f"microphone: {e}"})
             source = _DeadSource()
@@ -120,18 +134,21 @@ class Server:
         self._cmd_list_ov_devices(None)  # pre-warm the 100-500 ms OpenVINO probe
 
     def _level_pump(self):
-        interval = 1.0 / LEVEL_HZ
         while not self._shutdown.is_set():
             app = self.app
             # gate on the capture flag, not the state label: a stale result
             # flash landing mid-hold (worker lags the hotkey thread) would
             # otherwise freeze the pump for the rest of that hold
-            if app is None or not (app.is_capturing or self._preview):
+            if app is not None and (app.is_capturing or self._preview):
+                hz = LEVEL_HZ
+            elif app is not None and self.stream.live and self.cfg.overlay:
+                hz = STREAM_LEVEL_HZ  # a running session: the overlay's resting meter
+            else:
                 self._shutdown.wait(IDLE_POLL_S)  # idle: don't wake at 30 Hz
                 continue
             level = float(getattr(app.source, "level", 0.0))
             self._send({"event": "level", "value": round(level, 4)})
-            self._shutdown.wait(interval)
+            self._shutdown.wait(1.0 / hz)
 
     # -- request loop ----------------------------------------------------------
 
@@ -166,6 +183,9 @@ class Server:
                 if cmd == "shutdown":
                     break
         self._shutdown.set()
+        self.stream.stop()  # no-op unless stdin closed mid-recording
+        self._stop_forwarder()
+        self.stream.hub.close()
         if self.app is not None:
             self.app.shutdown()
 
@@ -175,6 +195,10 @@ class Server:
         return {}
 
     def _cmd_shutdown(self, params):
+        # finish a running recording (one flush chunk) BEFORE answering: the
+        # shell only waits a few seconds for this response, and the transcript
+        # files must be complete when the process goes away
+        self.stream.stop()
         return {}
 
     def _config_payload(self):
@@ -187,6 +211,7 @@ class Server:
                 "cache_dir": cfg.cache_dir,
                 "config_path": str(cfg.path),
                 "models_dir": str(paths.models_dir()),
+                "transcripts_dir": str(paths.transcripts_dir()),
             },
             "state": self._state,
             "version": __version__,
@@ -232,6 +257,8 @@ class Server:
                 else:
                     self._send({"event": "state", "state": "NO_MODEL",
                                 "detail": f"model {cfg.model!r} is not installed"})
+        if changed & {"forward_enabled", "forward_url", "forward_token", "forward_device"}:
+            self._restart_forwarder()
         return self._emit_config()
 
     def _validate_patch(self, params):
@@ -264,6 +291,7 @@ class Server:
             raise ProtocolError("mic_error", str(e))
         new.set_monitor(self._preview)
         app.source = new
+        self.stream.retarget(new)  # a running recording follows the mic
         old.close()
 
     def _cmd_list_mics(self, params):
@@ -412,7 +440,7 @@ class Server:
             raise ProtocolError("not_installed",
                                 f"{model_id!r} has no managed install to delete")
         if self.models.status(model_id) == "downloading":
-            raise ProtocolError("busy", f"{model_id} is downloading — cancel first")
+            raise ProtocolError("busy", f"{model_id} is downloading, cancel first")
         if self.cfg.model_dir and str(target.resolve()) == str(Path(self.cfg.model_dir)):
             self._deselect_active_model()  # deleting the active model deselects it
             self._emit_config()
@@ -442,6 +470,58 @@ class Server:
         path = installed[model_id]
         raw = model_id if path.parent == paths.models_dir() else str(path)
         return self._adopt_model(raw, params.get("device"))
+
+    # -- streaming mode ----------------------------------------------------------------
+
+    def _cmd_stream_start(self, params):
+        try:
+            session = self.stream.start(params.get("title"))
+        except StreamError as e:
+            raise ProtocolError(e.code, str(e))
+        return {"session": session}
+
+    def _cmd_stream_stop(self, params):
+        session = self.stream.stop()
+        if session is None:
+            raise ProtocolError("no_session", "no recording is running")
+        return {"session": session}
+
+    def _cmd_stream_status(self, params):
+        # the overlay only needs live/elapsed: skip the (growing) text
+        return {**self.stream.status(with_text=params.get("text", True) is not False),
+                "forward": self._forward_payload()}
+
+    def _cmd_list_transcripts(self, params):
+        return {"transcripts": transcript.list_sessions(paths.transcripts_dir())}
+
+    # -- forwarding to a server --------------------------------------------------------
+
+    def _engine_status(self):
+        """The `engine` block of every sync body."""
+        cfg = self.cfg
+        return {"version": __version__, "state": self._state,
+                "model": Path(cfg.model_dir).name if cfg.model_dir else None,
+                "device": cfg.device}
+
+    def _forward_payload(self):
+        if self.forwarder is not None:
+            return self.forwarder.payload()
+        return {"enabled": bool(self.cfg.forward_enabled), "url": self.cfg.forward_url,
+                "device": self.cfg.forward_device, "state": "disabled", "error": None,
+                "acked_seq": 0, "last_sync_at": None}
+
+    def _stop_forwarder(self):
+        if self.forwarder is not None:
+            self.forwarder.stop()
+            self.forwarder = None
+
+    def _restart_forwarder(self):
+        self._stop_forwarder()
+        if self.cfg.forward_enabled and self.cfg.forward_url:
+            self.forwarder = Forwarder(self.stream.hub, self.stream, self.cfg, self._engine_status, self._send)
+            self.forwarder.start()
+            print(f"[forward] -> {self.cfg.forward_url} as {self.forwarder.device}")
+        self._send({"event": "forward", **self._forward_payload()})
 
 
 def serve(cfg, make_source, out):

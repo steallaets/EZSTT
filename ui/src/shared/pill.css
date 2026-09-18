@@ -1,0 +1,748 @@
+/* The status pill (see pill.ts). Scoped to a .pill-stage so the overlay window
+   and the Settings placement previews share it; the stage's data-placement
+   picks the look: the bottom pill, or the yasb top island. */
+
+.pill-stage {
+  /* the pill's accents are all cyan (matching the transcribing glint); the
+     pink-red --listening keeps its meaning elsewhere (settings state chip) */
+  --listening: var(--transcribing);
+  /* per-state edge tint as an rgb triplet (mirrors theme.css) so the border
+     and glow can be alpha'd; the pill transitions between them on change */
+  --tint-muted: 154, 160, 166;
+  --tint-accent: 34, 211, 238;
+  --tint-success: 52, 211, 153;
+  --tint-loading: 251, 191, 36;
+  --tint-error: 239, 68, 68;
+  --pop: cubic-bezier(0.34, 1.56, 0.64, 1); /* overshoots ~10% then settles */
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  user-select: none;
+  cursor: default;
+  font-family: var(--font);
+  color: var(--text);
+}
+
+/* ---- the pill: entrance / exit -------------------------------------------- */
+
+/* Content-sized: the script FLIP-tweens the width on every state change, so
+   the pill glides between a meter, a word and a long error line. */
+.pill {
+  --tint: var(--tint-muted);
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center; /* icon + label + meter center as one group */
+  height: 40px;
+  max-width: 344px;
+  padding: 0 14px;
+  background: rgba(10, 10, 13, var(--overlay-opacity, 0.92));
+  border: 1px solid rgba(var(--tint), 0.3);
+  border-radius: 20px;
+  box-shadow:
+    0 6px 24px rgba(0, 0, 0, 0.45),
+    0 0 20px -6px rgba(var(--tint), 0.55);
+  opacity: 0;
+  transform: translateY(10px) scale(0.94);
+  /* hide: sink and shrink away */
+  transition:
+    opacity 180ms ease-in,
+    transform 180ms ease-in,
+    width 220ms ease,
+    border-color 300ms ease,
+    box-shadow 300ms ease;
+}
+
+.pill.visible {
+  opacity: 1;
+  transform: none;
+  /* show: rise with a little spring */
+  transition:
+    opacity 160ms ease-out,
+    transform 340ms cubic-bezier(0.2, 1.3, 0.4, 1),
+    width 220ms ease,
+    border-color 300ms ease,
+    box-shadow 300ms ease;
+}
+
+.pill[data-state="LISTENING"],
+.pill[data-state="TRANSCRIBING"] {
+  --tint: var(--tint-accent);
+}
+
+.pill[data-state="INJECTED"] {
+  --tint: var(--tint-success);
+}
+
+.pill[data-state="LOADING"],
+.pill[data-state="NO_MODEL"] {
+  --tint: var(--tint-loading);
+}
+
+.pill[data-state="ERROR"] {
+  --tint: var(--tint-error);
+}
+
+/* "inserted" sends a ring rippling off the pill's edge */
+.pill::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.pill[data-state="INJECTED"]::after {
+  animation: ping 640ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+
+@keyframes ping {
+  from {
+    box-shadow: 0 0 0 0 rgba(var(--tint-success), 0.32);
+  }
+  to {
+    box-shadow: 0 0 0 8px transparent;
+  }
+}
+
+/* The pill hides via opacity, which stops neither CSS animations nor
+   transitions - halt them all once it's fully faded (.asleep, set by the
+   script when the hide fade ends, not when it starts, so the contents don't
+   freeze mid-fade) so the always-on-top window isn't compositing invisible
+   pulses forever. show() also snaps through this while hidden, so the pill
+   pops in already showing the new state instead of morphing during its own
+   entrance. !important because the per-state rules below are more specific. */
+.pill.asleep *,
+.pill.asleep::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* ---- label: vertical ticker roll on change ------------------------------- */
+
+/* width is tweened inline by the script (FLIP) so the centered group glides
+   between a short word and a long one instead of jumping */
+.label {
+  position: relative;
+  flex: none;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.1px;
+  transition:
+    color 200ms ease,
+    width 220ms ease;
+}
+
+.label-text {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* the old text leaves upward, then the new one comes up from below; the
+   enter delay keeps the two from overlapping into a double image. Rolling
+   copies clip instead of ellipsizing: the label is still being resized
+   underneath them and a flickering "…" is worse than a few edge pixels cut
+   off a fading word */
+.label-text.enter {
+  text-overflow: clip;
+  animation: label-in 240ms cubic-bezier(0.2, 0.9, 0.3, 1) 70ms both;
+}
+
+.label-text.leave {
+  position: absolute;
+  inset: 0;
+  text-overflow: clip;
+  animation: label-out 130ms ease-in both;
+}
+
+@keyframes label-in {
+  from {
+    opacity: 0;
+    translate: 0 12px;
+  }
+}
+
+@keyframes label-out {
+  to {
+    opacity: 0;
+    translate: 0 -12px;
+  }
+}
+
+.pill[data-state="ERROR"] .label {
+  color: var(--error-text);
+}
+
+/* while transcribing the word carries a "working" cue too: an accent glint
+   sweeping across it */
+.pill[data-state="TRANSCRIBING"] .label-text:not(.leave) {
+  background: linear-gradient(100deg, var(--text) 38%, var(--accent) 50%, var(--text) 62%)
+    100% 0 / 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: glint 1.5s ease-in-out infinite;
+}
+
+.pill[data-state="TRANSCRIBING"] .label-text.enter {
+  animation:
+    label-in 240ms cubic-bezier(0.2, 0.9, 0.3, 1) 70ms both,
+    glint 1.5s ease-in-out infinite;
+}
+
+@keyframes glint {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0% 0;
+  }
+}
+
+/* ---- logo: island placement only ------------------------------------------ */
+
+.logo {
+  display: none;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-right: 8px;
+  color: #fff; /* the app icon as-is: white mic, cyan sparkle */
+}
+
+/* ---- icon slot: one icon per outcome, stacked in one cell ---------------- */
+
+/* Folded shut while listening (the meter says it all), open for every other
+   state. The bottom pill shows the icon beside its word; the island shows
+   the icon alone. */
+.icon {
+  flex: none;
+  width: 0;
+  height: 16px;
+  margin-right: 0;
+  display: grid;
+  place-items: center;
+  transition:
+    width 200ms ease,
+    margin-right 200ms ease;
+}
+
+.pill:not([data-state="LISTENING"]) .icon {
+  width: 16px;
+  margin-right: 8px;
+}
+
+/* every icon sits in the same cell, shrunken and invisible until its state;
+   the active one pops in. `scale` is its own property so it composes with
+   the spinner's transform-based rotate instead of fighting it */
+.icon > svg {
+  grid-area: 1 / 1;
+  width: 16px;
+  height: 16px;
+  opacity: 0;
+  scale: 0.4;
+  transition:
+    opacity 160ms ease-out,
+    scale 240ms var(--pop);
+}
+
+.pill[data-state="INJECTED"] .check,
+.pill[data-state="TRANSCRIBING"] .spin,
+.pill[data-state="LOADING"] .spin,
+.pill[data-state="NOSPEECH"] .micoff,
+.pill[data-state="ERROR"] .alert,
+.pill[data-state="NO_MODEL"] .warn {
+  opacity: 1;
+  scale: 1;
+}
+
+/* the check pops in, then draws its stroke */
+.check polyline {
+  stroke: var(--success);
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+}
+
+.pill[data-state="INJECTED"] .check polyline {
+  animation: draw 220ms ease-out 80ms forwards;
+}
+
+@keyframes draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.spin {
+  color: var(--accent);
+}
+
+.pill[data-state="TRANSCRIBING"] .spin,
+.pill[data-state="LOADING"] .spin {
+  animation: rotate 0.9s linear infinite;
+}
+
+@keyframes rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.pill[data-state="LOADING"] .spin,
+.pill[data-state="NO_MODEL"] .warn {
+  color: var(--loading);
+}
+
+.micoff {
+  color: var(--muted);
+}
+
+.alert {
+  color: var(--error);
+}
+
+/* the exclamation marks and the mic slash are cut out in the pill's own
+   color, so they read on either surface */
+.icon .knockout {
+  fill: #0a0a0d;
+  stroke: #0a0a0d;
+}
+
+/* ---- wave: the bottom pill's meter ---------------------------------------- */
+
+/* Sized and painted like the yasb audio_visualizer widget (bars: count 20,
+   width 2, gap 3, height 16, mirror: true; colors set per bar by the script)
+   so the two read as siblings. Folds shut from both sides (centered bars
+   under overflow:hidden) when the mic closes, handing its room to the label
+   that rolls in. */
+.wave {
+  flex: none;
+  width: 97px; /* 20 bars + 19 gaps */
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  overflow: hidden;
+  transition:
+    width 200ms ease,
+    opacity 160ms ease-out 60ms; /* open first, then light up */
+}
+
+.pill:not([data-state="LISTENING"]) .wave {
+  width: 0;
+  opacity: 0;
+  transition:
+    opacity 120ms ease-in,
+    width 160ms ease;
+}
+
+.wave i {
+  flex: none;
+  width: 2px;
+  height: 16px;
+  border-radius: 1px;
+  background: var(--bar, var(--listening)); /* --bar: its gradient stop, set by the script */
+  transform: scaleY(0.12); /* mirrored growth from the middle, idle = a dot */
+  transition:
+    transform 80ms linear,
+    background-color 220ms ease;
+}
+
+/* nothing above the meter's floor (half the engine's silence gate): it goes
+   grey until a voice comes back, so you can tell "quiet" from "not hearing
+   you" */
+.pill.quiet .wave i {
+  background: var(--muted);
+}
+
+/* bars sink back to the baseline once the mic closes */
+.pill:not([data-state="LISTENING"]) .wave i {
+  transition-duration: 220ms;
+}
+
+/* ---- orb: the island's meter - a ring whose spokes flare with the voice --- */
+
+.orb {
+  display: none;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  overflow: hidden;
+  transition:
+    width 160ms ease,
+    opacity 160ms ease-out 60ms;
+}
+
+.orb svg {
+  display: block;
+  width: 22px;
+  height: 22px;
+}
+
+.orb .ring {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.2;
+  stroke-opacity: 0.5;
+  transform-box: fill-box;
+  transform-origin: center;
+  transition:
+    stroke 220ms ease,
+    opacity 160ms ease-out,
+    scale 240ms var(--pop);
+}
+
+.orb line {
+  stroke: var(--spoke, var(--accent)); /* --spoke: its gradient stop, set by the script */
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  transition:
+    x2 60ms linear,
+    stroke 220ms ease,
+    opacity 160ms ease-out;
+}
+
+.pill.quiet .orb .ring,
+.pill.quiet .orb line {
+  stroke: var(--muted);
+}
+
+.pill:not([data-state="LISTENING"]) .orb {
+  width: 0;
+  opacity: 0;
+  transition:
+    opacity 120ms ease-in,
+    width 160ms ease;
+}
+
+/* ---- streaming session chip: "● mm:ss" ------------------------------------ */
+
+/* the same heartbeat at the orb's center while the orb is showing (island):
+   the orb keeps its cyan, the dot is the red */
+.orb .rec-core {
+  display: none;
+  fill: var(--error);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: rec-pulse 1.4s ease-in-out infinite;
+}
+
+.pill.recording .orb .rec-core {
+  display: block;
+}
+
+/* Shown for the whole recording, left of whatever the dictation state puts
+   up; alone (resting) it is the pill's entire content. */
+.rec {
+  display: none;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  margin-right: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text);
+}
+
+.pill.recording .rec {
+  display: inline-flex;
+}
+
+/* resting: no icon slot; the chip sits left of its meter */
+.pill.recording:is([data-state="IDLE"], [data-state="READY"]) .icon {
+  width: 0;
+  margin-right: 0;
+}
+
+.rec-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--error);
+  box-shadow: 0 0 6px rgba(var(--tint-error), 0.7);
+  /* the recording heartbeat: always on while the chip shows (the asleep
+     rule only halts it once the pill is fully hidden; reduced-motion keeps
+     it too - it is the one cue that says "still recording") */
+  animation: rec-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes rec-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.7);
+  }
+}
+
+.rec-time {
+  font-variant-numeric: tabular-nums;
+  min-width: 5ch; /* 00:00 .. 9:59:59 without the chip resizing each second */
+}
+
+/* While the recording rests (no dictation in flight) the meter keeps
+   running in its usual colors: the wave in the bottom pill, the orb in the
+   island, so "it is hearing me" is visible for the whole session (grey when
+   nothing clears the gate, as always). Only the dot is red. */
+.pill.recording:is([data-state="IDLE"], [data-state="READY"]) :is(.wave, .orb) {
+  opacity: 1;
+  transition:
+    width 200ms ease,
+    opacity 160ms ease-out 60ms;
+}
+
+.pill.recording:is([data-state="IDLE"], [data-state="READY"]) .wave {
+  width: 97px;
+}
+
+.pill.recording:is([data-state="IDLE"], [data-state="READY"]) .orb {
+  width: 22px;
+}
+
+/* bars track the voice at listening speed, not the fold-away speed */
+.pill.recording:is([data-state="IDLE"], [data-state="READY"]) .wave i {
+  transition-duration: 80ms, 220ms;
+}
+
+/* ---- island placement: a wing of the yasb bar's center island ------------ */
+
+/* The window is docked flush with the screen's top edge, its right end
+   tucked under the left corner of the bar's center island (overlay.rs). The
+   hull copies yasb's AdaptiveBarFrame geometry so the two read as one: a 4px
+   rail along the edge (yasb paints that), r=16 bottom corner, and an r=16
+   fillet curving out into the rail on the free side; the joined side is
+   flat. Solid black, no border, glow or ping - a translucent or tinted wing
+   would not pass for part of the bar, and the ping ring would clip under the
+   island it's joined to. It pops out sideways from that island (clip +
+   slide), not down from the rail. No words: logo + meter, then one icon. */
+.pill-stage[data-placement="island"] {
+  --rail: 4px;
+  --island-r: 16px;
+  place-items: start end; /* right edge at the window's fillet margin */
+  padding-right: var(--island-r);
+}
+
+.pill-stage[data-placement="island"] .pill {
+  height: 40px;
+  max-width: 328px; /* window minus both fillet margins */
+  padding: 0 12px; /* centered in the full 40px like yasb's widgets, rail included */
+  background: #000;
+  border: 0;
+  border-radius: 0 0 0 var(--island-r);
+  box-shadow: none;
+  opacity: 0;
+  transform: none;
+  translate: 12px 0;
+  /* the negative insets keep the fillet (16px outside) in view; the joined
+     side is clipped flush */
+  clip-path: inset(-8px 0 -12px 100%);
+  transition:
+    opacity 140ms ease-in,
+    translate 220ms ease-in,
+    clip-path 220ms ease-in,
+    width 220ms ease;
+}
+
+.pill-stage[data-placement="island"] .pill.visible {
+  opacity: 1;
+  transform: none;
+  translate: 0 0;
+  clip-path: inset(-8px 0 -12px -16px);
+  transition:
+    opacity 120ms ease-out,
+    translate 340ms cubic-bezier(0.2, 1.2, 0.4, 1),
+    clip-path 340ms cubic-bezier(0.2, 1.2, 0.4, 1),
+    width 220ms ease;
+}
+
+.pill-stage[data-placement="island"] .pill::after {
+  animation: none;
+}
+
+/* a 16px square outside the free top corner, black except for a quarter
+   circle centered on its outer-bottom corner: the concave curve from rail to
+   side */
+.fillet {
+  display: none;
+}
+
+.pill-stage[data-placement="island"] .fillet {
+  display: block;
+  position: absolute;
+  top: var(--rail);
+  right: 100%;
+  width: var(--island-r);
+  height: var(--island-r);
+  background: radial-gradient(
+    circle at 0 100%,
+    transparent calc(var(--island-r) - 0.5px),
+    #000 var(--island-r)
+  );
+}
+
+.pill-stage[data-placement="island"] .logo {
+  display: block;
+  /* optical centering: the glyph's mass is its capsule (upper half); the
+     thin stand below makes a box-centered mic read ~1 px high beside the
+     round orb and yasb's widgets (measured on screen) */
+  translate: 0 1px;
+  transition:
+    width 220ms ease,
+    margin-right 220ms ease,
+    opacity 160ms ease-out 60ms,
+    scale 240ms var(--pop) 60ms;
+}
+
+/* The logo only introduces the wing: LOGO_LINGER_MS after it pops out
+   (pill.ts) the glyph shrinks away and its slot folds shut, the fillet
+   sliding in to meet the orb, so a long dictation or a streaming session is
+   not wearing the app icon for minutes. The pill is content-sized, so the
+   width follows the fold on its own. Every appearance opens with the logo
+   again: show() unfolds it while the pill is asleep, so it never animates
+   back in. */
+.pill-stage[data-placement="island"] .pill.logo-folded .logo {
+  width: 0;
+  margin-right: 0;
+  opacity: 0;
+  scale: 0.4;
+  transition:
+    width 220ms ease 80ms,
+    margin-right 220ms ease 80ms,
+    opacity 140ms ease-in,
+    scale 200ms ease-in;
+}
+
+/* no words in the bar: the icon stands alone */
+.pill-stage[data-placement="island"] .label {
+  display: none;
+}
+
+/* ... and the recording indicator is the red core of the orb, never a
+   separate chip: the bar shows exactly one thing beside the logo - the orb
+   (with its red dot) at rest and while listening, or the outcome icon,
+   which replaces the orb the same way it does in a plain dictation. */
+.pill-stage[data-placement="island"] .pill.recording .rec {
+  display: none;
+}
+
+/* ... and while nothing is audible the resting orb withdraws to that dot:
+   after a real pause (.silent, pill.ts) the ring and its spokes fade out,
+   and they bloom back the moment there is a voice, so a quiet lecture shows
+   the recording heartbeat alone and the visualizer only when it hears
+   something. Listening (push-to-talk) keeps the whole orb: it is the cue. */
+.pill-stage[data-placement="island"]
+  .pill.recording.silent:is([data-state="IDLE"], [data-state="READY"])
+  .orb
+  :is(.ring, line) {
+  opacity: 0;
+  transition:
+    stroke 220ms ease,
+    opacity 400ms ease-in,
+    scale 400ms ease-in;
+}
+
+.pill-stage[data-placement="island"]
+  .pill.recording.silent:is([data-state="IDLE"], [data-state="READY"])
+  .orb
+  .ring {
+  scale: 0.6;
+}
+
+.pill-stage[data-placement="island"] .icon {
+  margin-right: 0;
+}
+
+.pill-stage[data-placement="island"] .icon .knockout {
+  fill: #000;
+  stroke: #000;
+}
+
+/* the island meters with the orb, not the bars */
+.pill-stage[data-placement="island"] .wave {
+  display: none;
+}
+
+.pill-stage[data-placement="island"] .orb {
+  display: block;
+}
+
+/* One fixed cell for the orb and the outcome icons, so a state change morphs
+   in place: nothing slides sideways, and the wing keeps one width. As flex
+   siblings the orb folded its width while the icon opened its own, and the
+   re-centering walked the icon ~14px toward the join - it read as sliding
+   into the bar. */
+.pill-stage[data-placement="island"] .pill {
+  display: grid;
+  grid-template-columns: auto 22px;
+  align-items: center;
+  justify-content: center;
+}
+
+.pill-stage[data-placement="island"] .pill .logo {
+  grid-area: 1 / 1;
+}
+
+.pill-stage[data-placement="island"] .pill .icon,
+.pill-stage[data-placement="island"] .pill .orb {
+  grid-area: 1 / 2;
+  justify-self: center;
+  width: 22px;
+  height: 22px;
+  margin-right: 0;
+}
+
+.pill-stage[data-placement="island"] .pill .orb {
+  overflow: visible;
+  transition:
+    opacity 160ms ease-out,
+    scale 240ms var(--pop);
+}
+
+.pill-stage[data-placement="island"]
+  .pill:not([data-state="LISTENING"]):not(.recording:is([data-state="IDLE"], [data-state="READY"]))
+  .orb {
+  width: 22px;
+  opacity: 0;
+  scale: 0.4;
+}
+
+/* Windows "animation effects" off: keep the state cues, drop the motion */
+@media (prefers-reduced-motion: reduce) {
+  .pill,
+  .pill.visible,
+  .pill-stage[data-placement="island"] .pill,
+  .pill-stage[data-placement="island"] .pill.visible {
+    transform: none;
+    transition-duration: 120ms;
+  }
+  .label,
+  .logo,
+  .icon,
+  .icon > svg,
+  .wave,
+  .orb {
+    transition-duration: 120ms;
+    transition-delay: 0s;
+  }
+  .label-text.enter,
+  .label-text.leave,
+  .pill[data-state="INJECTED"]::after {
+    animation-duration: 1ms;
+  }
+  .pill[data-state="TRANSCRIBING"] .label-text {
+    animation: none;
+    background: none;
+    color: inherit;
+  }
+}

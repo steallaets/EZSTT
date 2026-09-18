@@ -169,8 +169,11 @@ class ModelManager:
             done_before += int(f.get("size", 0))
 
     def _fetch(self, entry, f, partial, cancel, done_before, total, throttle):
+        # `subdir`: the repo folder the files live in (an export that ships
+        # several precisions / modes); the model dir itself stays flat
+        remote = f"{entry['subdir']}/{f['name']}" if entry.get("subdir") else f["name"]
         url = (f"https://huggingface.co/{entry['repo']}"
-               f"/resolve/{entry['revision']}/{f['name']}")
+               f"/resolve/{entry['revision']}/{remote}")
         dest = partial / f["name"]
         dest.parent.mkdir(parents=True, exist_ok=True)
         digest = hashlib.sha256()
@@ -227,7 +230,7 @@ class ModelManager:
                 raise VerifyError(
                     "model_incompatible",
                     "This model export is not compatible with the NPU runtime "
-                    "(stale export) — check for an updated model list.")
+                    "(stale export); check for an updated model list.")
             raise VerifyError("model_verify_failed", str(e))
         finally:
             stop.set()

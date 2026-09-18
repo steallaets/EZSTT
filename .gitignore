@@ -11,6 +11,8 @@ engine/build/
 /config.json
 models/
 .ov_cache/
+/transcripts/
+tools/.bench/
 *.log
 
 # Tauri / frontend

@@ -16,7 +16,7 @@ from ezstt.transcriber import is_model_dir
 DEFAULTS = {
     "hotkey": "right ctrl",          # e.g. "copilot", "right ctrl", "f9", "ctrl+alt+space"
     "mode": "hold",                  # "hold" (push-to-talk) or "toggle"
-    "model": "parakeet-tdt-0.6b-v2",  # manifest id, or a path (relative to config dir)
+    "model": "parakeet-unified-en-0.6b",  # manifest id, or a path (relative to config dir)
     "device": "NPU",                 # "NPU" or "CPU" (GPU is not supported)
     "input_device": None,            # null = default mic; int index or name substring
     "language": "en",                # ISO code like "en", or "auto"
@@ -31,8 +31,17 @@ DEFAULTS = {
     "sample_rate": 16000,
     "keep_mic_open": True,           # keep the input stream open so no speech is clipped
     "overlay": True,                 # show the on-screen status pill
-    "overlay_opacity": 0.6,          # 0.3 .. 1.0
+    "overlay_opacity": 0.6,          # 0.3 .. 1.0 (pill placement only; the island is solid)
+    "overlay_placement": "bottom",   # "bottom" pill, or "island": a wing of a YASB
+                                     # adaptive bar's center island (see README)
     "cache_dir": None,               # compiled-model cache; null = platform default
+    # streaming mode (continuous transcription)
+    "stream_save_audio": False,      # also keep the session audio as <id>.wav
+    # forward the streaming session to a server (outbound HTTPS, bearer token)
+    "forward_enabled": False,
+    "forward_url": "",               # e.g. https://transcripts.example.com
+    "forward_token": "",
+    "forward_device": "",            # name shown on the server; empty = this computer's hostname
 }
 
 _LEGACY_ALIASES = {"model_dir": "model"}  # pre-1.0 config files
@@ -41,6 +50,7 @@ CHOICES = {
     "mode": ("hold", "toggle"),
     "injection_method": ("paste", "type"),
     "device": ("NPU", "CPU"),
+    "overlay_placement": ("bottom", "island"),
 }
 NUMERIC_LIMITS = {  # key -> (cast, min, max)
     "paste_delay_ms": (int, 0, 5000),
@@ -50,7 +60,8 @@ NUMERIC_LIMITS = {  # key -> (cast, min, max)
     "min_speech_s": (float, 0.0, 10.0),
     "overlay_opacity": (float, 0.3, 1.0),
 }
-_BOOL_KEYS = ("restore_clipboard", "keep_mic_open", "overlay")
+_BOOL_KEYS = ("restore_clipboard", "keep_mic_open", "overlay",
+              "stream_save_audio", "forward_enabled")
 
 
 def validate_value(key, value):
@@ -91,6 +102,14 @@ def validate_value(key, value):
     elif key == "cache_dir":
         if not (value is None or isinstance(value, str)):
             raise ValueError("cache_dir must be null or a path")
+    elif key == "forward_url":
+        value = str(value or "").strip().rstrip("/")
+        if value and not (value.startswith("http://") or value.startswith("https://")):
+            raise ValueError("forward_url must start with http:// or https://")
+    elif key in ("forward_token", "forward_device"):
+        value = str(value or "").strip()
+        if key == "forward_device" and len(value) > 64:
+            raise ValueError("forward_device must be at most 64 characters")
     return value
 
 
@@ -141,7 +160,10 @@ class Config:
                            else str(paths.default_cache_dir()))
 
     def __repr__(self):
-        return f"Config({raw_dict(self)!r})"
+        d = raw_dict(self)
+        if d.get("forward_token"):
+            d["forward_token"] = "***"
+        return f"Config({d!r})"
 
 
 def raw_dict(cfg: Config) -> dict:

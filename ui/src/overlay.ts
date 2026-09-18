@@ -1,123 +1,71 @@
-// Status pill logic — a direct port of the tkinter Overlay state machine:
-// visible while LOADING/LISTENING/TRANSCRIBING, brief flash for results,
-// hidden otherwise. Show/hide is CSS opacity only; the OS window never moves.
+// The overlay window: mounts the shared status pill and feeds it engine
+// events. Show/hide is CSS opacity only; the OS window never moves.
 
+import { invoke } from "@tauri-apps/api/core";
+import { mountPill } from "./shared/pill";
 import {
   engineRequest,
-  levelToTrack,
   onEngineEvent,
+  sessionStartedAt,
   type ConfigPayload,
+  type StreamEvent,
+  type StreamStatus,
 } from "./shared/protocol";
 
-const pill = document.getElementById("pill")!;
-const label = document.getElementById("label")!;
-const bars = Array.from(document.querySelectorAll<HTMLElement>(".meter i"));
+declare global {
+  interface Window {
+    __ezstt_ping?: () => void;
+  }
+}
 
-const SHOW = new Set(["LOADING", "LISTENING", "TRANSCRIBING"]);
-const FLASH: Record<string, number> = {
-  INJECTED: 1100,
-  ERROR: 4000,
-  NOSPEECH: 1200,
-  NO_MODEL: 2000,
+// Liveness: the Rust watchdog eval()s __ezstt_ping periodically; answering
+// over the invoke bridge proves this script is actually running. A WebView2
+// that failed to initialize (seen on elevated logon-storm starts) leaves the
+// window as an invisible shell; the watchdog rebuilds it when pongs stop.
+// The immediate call announces page load.
+const pong = () => {
+  void invoke("overlay_pong");
 };
-const LABELS: Record<string, string> = {
-  LOADING: "loading model…",
-  LISTENING: "listening",
-  TRANSCRIBING: "transcribing",
-  INJECTED: "inserted",
-  NOSPEECH: "no speech",
-  NO_MODEL: "no model — open Settings",
-};
+window.__ezstt_ping = pong;
+pong();
 
-// `base` is the persistent app state (LISTENING/READY/...); flash states
-// (INJECTED/NOSPEECH/...) only overlay it briefly. Keeping them separate
-// means a result flash that lands mid-hold falls back to "listening"
-// instead of hiding the pill while the mic is still hot.
-let base = "IDLE";
-let level = 0;
-let enabled = true;
-let hideTimer: number | undefined;
-const heights = bars.map(() => 0.12);
-
-function render(s: string, detail: string) {
-  pill.dataset.state = s;
-  if (s === "ERROR") {
-    const text = detail || "error";
-    label.textContent = text.length > 42 ? text.slice(0, 41) + "…" : text;
-  } else {
-    label.textContent = LABELS[s] ?? "";
-  }
-}
-
-function disappear() {
-  pill.classList.remove("visible");
-}
-
-function show(s: string, detail = "") {
-  render(s, detail);
-  if (enabled) pill.classList.add("visible");
-}
-
-function onState(s: string, detail: string) {
-  if (s in FLASH) {
-    // engine-level errors (e.g. failed model load) have no follow-up state;
-    // never fall back to a stale LOADING/LISTENING after the flash
-    if (s === "ERROR") base = "IDLE";
-    if (hideTimer !== undefined) clearTimeout(hideTimer);
-    show(s, detail);
-    hideTimer = window.setTimeout(() => {
-      hideTimer = undefined;
-      if (SHOW.has(base)) {
-        show(base); // e.g. still listening behind an "inserted" flash
-      } else {
-        disappear();
-      }
-    }, FLASH[s]);
-    return;
-  }
-  base = s;
-  if (SHOW.has(s)) {
-    if (hideTimer !== undefined) {
-      clearTimeout(hideTimer);
-      hideTimer = undefined;
-    }
-    show(s, detail);
-  } else if (hideTimer === undefined) {
-    disappear(); // READY/IDLE hide; a running flash finishes first instead
-  }
-}
-
-// level bars: fast attack / slow decay with per-bar jitter; levelToTrack's
-// sqrt curve stretches quiet speech so the bars visibly track the voice
-setInterval(() => {
-  if (base !== "LISTENING" || !enabled) return;
-  const display = levelToTrack(level);
-  for (let i = 0; i < bars.length; i++) {
-    const target = 0.12 + display * (0.5 + Math.random() * 0.7);
-    heights[i] = heights[i] * 0.6 + Math.min(1, target) * 0.4;
-    bars[i].style.transform = `scaleY(${heights[i].toFixed(3)})`;
-  }
-}, 60);
+const stage = document.getElementById("stage")!;
+const pill = mountPill(stage);
 
 function applyConfig(payload: ConfigPayload) {
   const cfg = payload.config ?? {};
-  enabled = cfg.overlay !== false;
+  pill.setEnabled(cfg.overlay !== false);
+  if (typeof cfg.silence_threshold === "number") pill.setThreshold(cfg.silence_threshold);
   const opacity =
     typeof cfg.overlay_opacity === "number" ? cfg.overlay_opacity : 0.92;
   document.documentElement.style.setProperty("--overlay-opacity", String(opacity));
-  if (!enabled) disappear();
+  // "island": the Rust side docks the window to the top edge beside the
+  // yasb bar's center island; the page draws the pill as its wing
+  stage.dataset.placement = cfg.overlay_placement === "island" ? "island" : "bottom";
 }
 
 onEngineEvent((e) => {
   if (e.event === "state") {
-    onState(e.state as string, (e.detail as string) ?? "");
+    pill.onState(e.state as string, (e.detail as string) ?? "");
   } else if (e.event === "level") {
-    level = (e.value as number) ?? 0;
+    pill.setLevel((e.value as number) ?? 0);
   } else if (e.event === "config") {
     applyConfig(e as unknown as ConfigPayload);
+  } else if (e.event === "stream") {
+    const ev = e as StreamEvent;
+    if (ev.kind === "started") pill.setRecording(true, Date.now());
+    else if (ev.kind === "stopped" || ev.kind === "error") pill.setRecording(false);
   }
 });
 
 engineRequest<ConfigPayload>("get_config").then(applyConfig).catch(() => {
   /* engine not up yet; the config event will arrive later */
 });
+
+// A recording may already be running when this page loads: the Rust
+// watchdog rebuilds the overlay window mid-session if its webview dies.
+engineRequest<StreamStatus>("stream_status", { text: false })
+  .then((s) => {
+    if (s.live) pill.setRecording(true, sessionStartedAt(s));
+  })
+  .catch(() => {});

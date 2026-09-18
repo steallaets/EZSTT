@@ -79,6 +79,9 @@ class App:
         self._loading = False
         self._lock = threading.Lock()
         self._hotkey_lock = threading.Lock()  # serializes listener stop/start
+        # OpenVINO compiled models share one infer request each: the dictation
+        # worker and a streaming-mode streamer must never infer concurrently
+        self.infer_lock = threading.Lock()
         self._stop = threading.Event()
         self._watchdog = None
         self._observers = []
@@ -93,6 +96,11 @@ class App:
         """Whether a hold/toggle capture is in flight (authoritative, unlike
         the state-label stream, where a stale result flash can land mid-hold)."""
         return self._capturing
+
+    @property
+    def is_loading(self) -> bool:
+        """A model load/swap is in flight (hotkey parked, transcriber stale)."""
+        return self._loading
 
     def subscribe(self, fn):
         self._observers.append(fn)
@@ -115,7 +123,7 @@ class App:
             self._emit("LOADING", "model is still loading, try again in a moment")
             return
         if self.transcriber is None:
-            self._emit("NO_MODEL", "no model loaded — open Settings to download one")
+            self._emit("NO_MODEL", "no model loaded: open Settings to download one")
             return
         with self._lock:
             if self._capturing:
@@ -180,7 +188,8 @@ class App:
                 continue
             self._emit("TRANSCRIBING", f"{duration:.1f}s of audio ...")
             try:
-                text, infer_s = self.transcriber.transcribe(samples)
+                with self.infer_lock:
+                    text, infer_s = self.transcriber.transcribe(samples)
             except Exception as e:
                 self._emit("ERROR", f"transcription failed: {e}")
                 self._idle_after_result()
@@ -212,7 +221,7 @@ class App:
         if self.transcriber is not None:
             self._emit("READY", self._ready_detail())
         elif not self._loading:  # serve mode boots without a model installed
-            self._emit("NO_MODEL", "no model installed — open Settings to download one")
+            self._emit("NO_MODEL", "no model installed: open Settings to download one")
 
     def _hotkey_watchdog(self):
         """Periodically re-register the keyboard hook: Windows drops low-level
@@ -269,7 +278,7 @@ class App:
     def unload_transcriber(self):
         """Drop the loaded model (the user deselected or deleted it)."""
         self.transcriber = None
-        self._emit("NO_MODEL", "no model loaded — open Settings to download one")
+        self._emit("NO_MODEL", "no model loaded: open Settings to download one")
 
     def swap_transcriber(self, model_dir: str, device: str):
         """Reload the pipeline in the background (used when model/device change)."""

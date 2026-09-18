@@ -1,0 +1,334 @@
+# YASB config — "Adaptive Islands" makeover (styled after the v2.0.7 release image)
+# Layout:  [ search | desktops | active window ]   [ audio visualizer ]   [ media | CPU | GPU | RAM | mic | vol | clock | … ]
+watch_stylesheet: true
+watch_config: true
+update_check: true
+debug: false
+
+bars:
+  status-bar:
+    enabled: true
+    screens: ['*']
+    class_name: "yasb-bar"
+    style: "adaptive"            # rail along the top edge + one rounded island per widget group
+    alignment:
+      position: "top"
+    blur_effect:
+      enabled: false             # adaptive paints its own shape; gaps show the wallpaper crisply
+      dark_mode: true
+      round_corners: false
+      border_color: None
+    window_flags:
+      always_on_top: false
+      windows_app_bar: true
+    dimensions:
+      width: "100%"
+      height: 40
+    padding:                     # islands sit flush against the screen edges, like the reference
+      top: 0
+      left: 0
+      bottom: 0
+      right: 0
+    widgets:
+      left:
+        [
+          "search",
+          "windows_workspaces",
+        ]
+      center:
+        [
+          "audio_visualizer",
+        ]
+      right:
+        [
+          "stats",
+          "microphone",
+          "volume",
+          "clock",
+          "home",
+        ]
+
+widgets:
+  # ── Left island ─────────────────────────────────────────────────────────────
+  search:
+    type: "yasb.custom.CustomWidget"
+    options:
+      label: "\uf002"
+      label_alt: "\uf002"
+      class_name: "search-widget"
+      callbacks:
+        on_left: "exec search"        # Win+S
+        on_right: "exec start_menu"   # Win
+
+  windows_workspaces:
+    type: "yasb.windows_desktops.WorkspaceWidget"
+    options:
+      label_workspace_btn: ""          # pills are drawn purely with CSS (see styles.css)
+      label_workspace_active_btn: ""
+      callbacks:
+        on_left: "activate_workspace"
+        on_middle: "do_nothing"
+        on_right: "toggle_context_menu"
+
+  active_window:
+    type: "yasb.active_window.ActiveWindowWidget"
+    options:
+      label: "{win[title]}"
+      label_alt: "[class_name='{win[class_name]}' exe='{win[process][name]}' hwnd={win[hwnd]}]"
+      label_no_window: ""
+      label_icon: true
+      label_icon_size: 14
+      max_length: 48
+      max_length_ellipsis: "..."
+      monitor_exclusive: true
+
+  # ── Center island ───────────────────────────────────────────────────────────
+  audio_visualizer:
+    type: "yasb.audio_visualizer.AudioVisualizerWidget"
+    options:
+      style: bars
+      height: 16
+      smoothness: 65
+      sensitivity: 50
+      auto_gain: true
+      framerate: 60
+      freq_min: 50
+      freq_max: 12000
+      hide_idle: false               # keep the center island in place when nothing is playing
+      channels: mono
+      mono_option: average
+      reverse: false
+      mirror: true                   # grow from the vertical center, like the reference
+      edge_fade: [10, 10]
+      bars:
+        count: 20
+        width: 2
+        gap: 3
+
+  # ── Right island ────────────────────────────────────────────────────────────
+  stats:
+    # Compact merged monitor: CPU temp (HWiNFO) · GPU temp (nvidia-smi) · RAM used.
+    # Click for the detailed line (usage %, clock, VRAM, RAM %). Right-click opens Task Manager.
+    type: "yasb.custom.CustomWidget"
+    options:
+      label: "<span>\uf2c8</span>{data[cpu_temp]}\u00b0 <span>\udb82\udcae</span>{data[gpu_temp]}\u00b0 <span>\udb80\udf5b</span>{data[ram_used]}G"
+      label_alt: "CPU {data[cpu_usage]}% {data[cpu_temp]}\u00b0C \u00b7 GPU {data[gpu_util]}% {data[gpu_mem_used]}/{data[gpu_mem_total]}G \u00b7 RAM {data[ram_used_1]}/{data[ram_total]}G {data[ram_pct]}%"
+      label_placeholder: "..."
+      class_name: "stats-widget"
+      exec_options:
+        run_cmd: "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\Users\\<you>\\.config\\yasb\\sys_stats.ps1"
+        run_interval: 2000
+        return_format: "json"
+        hide_empty: false
+        use_shell: false
+      callbacks:
+        on_left: "toggle_label"
+        on_right: "exec cmd /c Taskmgr"
+
+  # ── Defined but not placed on the bar: media, cpu, gpu, memory ──────────────
+  media:
+    type: "yasb.media.MediaWidget"
+    options:
+      label: "{title} - {artist}"
+      label_alt: "{title}"
+      max_field_size:
+        label: 20
+        label_alt: 30
+      show_thumbnail: true
+      controls_only: false
+      controls_left: true
+      hide_empty: true
+      thumbnail_alpha: 100
+      thumbnail_padding: 6
+      thumbnail_corner_radius: 6
+      icons:
+        prev_track: "\ue892"
+        next_track: "\ue893"
+        play: "\ue768"
+        pause: "\ue769"
+
+  cpu:
+    type: "yasb.custom.CustomWidget"
+    options:
+      label: "<span class='prefix'>CPU</span> <span>\uf2c8</span> {data[temp]}\u00b0C"
+      label_alt: "<span class='prefix'>CPU</span> <span>\uf4bc</span> {data[usage]}% | {data[temp]}\u00b0C"
+      class_name: "cpu-widget"
+      exec_options:
+        run_cmd: "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\Users\\<you>\\.config\\yasb\\cpu_stats.ps1"
+        run_interval: 2000
+        return_format: "json"
+        hide_empty: false
+        use_shell: false
+      callbacks:
+        on_left: "toggle_label"
+        on_right: "exec cmd /c Taskmgr"
+
+  gpu:
+    type: "yasb.custom.CustomWidget"
+    options:
+      label: "<span class='prefix'>GPU</span> <span>\uf4bc</span> {data[temp]}\u00b0C"
+      label_alt: "<span class='prefix'>GPU</span> <span>\uf4bc</span> {data[utilization]}% | {data[mem_used]} / {data[mem_total]}"
+      class_name: "gpu-widget"
+      exec_options:
+        run_cmd: "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\Users\\<you>\\.config\\yasb\\gpu_stats.ps1"
+        run_interval: 2000
+        return_format: "json"
+        hide_empty: false
+        use_shell: false
+      callbacks:
+        on_left: "toggle_label"
+
+  memory:
+    type: "yasb.memory.MemoryWidget"
+    options:
+      label: "<span class='prefix'>RAM</span> <span>\uf4bc</span> {virtual_mem_free}/{virtual_mem_total}"
+      label_alt: "<span class='prefix'>RAM</span> <span>\uf4bc</span> VIRT: {virtual_mem_percent}% SWAP: {swap_mem_percent}%"
+      update_interval: 5000
+      callbacks:
+        on_left: "toggle_label"
+        on_middle: "do_nothing"
+        on_right: "do_nothing"
+      memory_thresholds:
+        low: 25
+        medium: 50
+        high: 90
+
+  microphone:
+    type: "yasb.microphone.MicrophoneWidget"
+    options:
+      label: "<span>{icon}</span>"
+      label_alt: "<span>{icon}</span> {level}"
+      mute_text: "mute"
+      icons:
+        normal: "\uf130"
+        muted: "\uf131"
+      mic_menu:
+        blur: true
+        round_corners: true
+        round_corners_type: "normal"
+        border_color: "system"
+        alignment: "right"
+        direction: "down"
+      callbacks:
+        on_left: "toggle_mic_menu"
+        on_middle: "toggle_label"
+        on_right: "toggle_mute"
+
+  volume:
+    type: "yasb.volume.VolumeWidget"
+    options:
+      label: "<span>{icon}</span>"
+      label_alt: "<span>{icon}</span> {level}"
+      tooltip: true
+      icons:
+        muted: "\ueee8"
+        "10": "\uf026"
+        "30": "\uf027"
+        "60": "\uf027"
+        "100": "\uf028"
+      audio_menu:
+        blur: true
+        round_corners: true
+        round_corners_type: "normal"
+        border_color: "system"
+        alignment: "right"
+        direction: "down"
+        show_apps: true
+        show_app_icons: true
+      callbacks:
+        on_left: "toggle_volume_menu"
+        on_middle: "toggle_label"
+        on_right: "toggle_mute"
+
+  clock:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "{%H:%M}"
+      label_alt: "{%A, %d %B %Y}"
+      timezones: []
+      calendar:
+        blur: true
+        round_corners: true
+        round_corners_type: "normal"
+        border_color: "system"
+        alignment: "right"
+        direction: "down"
+        show_week_numbers: false
+      callbacks:
+        on_left: "toggle_calendar"
+        on_middle: "do_nothing"
+        on_right: "toggle_label"
+
+  home:
+    type: "yasb.home.HomeWidget"
+    options:
+      label: "<span>\uf141</span>"       # the "..." button
+      menu_list:
+        - { title: "Home", path: "~" }
+        - { title: "Downloads", path: "~\\Downloads" }
+        - { title: "Documents", path: "~\\Documents" }
+        - { title: "Pictures", path: "~\\Pictures" }
+        - { separator: true }
+        - { title: "Terminal", command: "wt.exe", show_window: true }
+        - { title: "Sound Settings", uri: "ms-settings:sound" }
+        - { title: "Display Settings", uri: "ms-settings:display" }
+      system_menu: true
+      power_menu: true
+      blur: true
+      round_corners: true
+      round_corners_type: "normal"
+      border_color: "system"
+      alignment: "right"
+      direction: "down"
+      offset_top: 6
+      offset_left: 0
+
+  # ── Defined but not placed on the bar (drop any of these into a group to use) ─
+  win_button:
+    type: "yasb.custom.CustomWidget"
+    options:
+      label: "\ue62a"
+      label_alt: "\ue62a"
+      class_name: "win-button-widget"
+      callbacks:
+        on_left: "exec start_menu"
+
+  weather:
+    type: "yasb.weather.WeatherWidget"
+    options:
+      label: "<span>{icon}</span> {temp}"
+      label_alt: "{location}: Min {min_temp}, Max {max_temp}, Humidity {humidity}"
+      api_key: '<your weatherapi.com key>'
+      update_interval: 600
+      hide_decimal: true
+      location: 'Los Angeles, CA, USA'
+      callbacks:
+        on_left: "toggle_label"
+      icons:
+        sunnyDay: "\ue30d"
+        clearNight: "\ue32b"
+        cloudyDay: "\udb81\udd99"
+        cloudyNight: "\ue311"
+        rainyDay: "\udb81\ude7e"
+        rainyNight: "\udb81\ude7e"
+        snowyDay: "\udb81\udd98"
+        snowyNight: "\udb81\udd98"
+        blizzardDay: "\uebaa"
+        default: "\uebaa"
+
+  power_menu:
+    type: "yasb.power_menu.PowerMenuWidget"
+    options:
+      label: "\uf011"
+      uptime: True
+      blur: False
+      blur_background: True
+      animation_duration: 300
+      button_row: 3
+      buttons:
+        lock: ["\uea75","Lock"]
+        signout: ["\udb80\udf43","Sign out"]
+        shutdown: ["\uf011","Shut Down"]
+        restart: ["\uead2","Restart"]
+        hibernate: ["\uf28e","Hibernate"]
+        cancel: ["\udb81\udf3a","Cancel"]

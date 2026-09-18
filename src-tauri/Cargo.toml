@@ -1,6 +1,6 @@
 [package]
 name = "ezstt"
-version = "1.1.1"
+version = "1.2.0"
 description = "Push-to-talk dictation on the Intel NPU"
 authors = ["Aurick"]
 license = "MIT"
@@ -17,6 +17,9 @@ tauri-plugin-autostart = "2"
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# overlay.rs: WebView2 ProcessFailed telemetry (same versions wry pins)
+webview2-com = "0.38"
+windows-core = "0.61"
 
 [profile.release]
 strip = true

@@ -1,56 +1,57 @@
 {
-  "manifest_version": 2,
-  "generated": "2026-07-03",
+  "manifest_version": 4,
+  "generated": "2026-09-18",
   "models": [
     {
-      "id": "parakeet-tdt-0.6b-v2",
-      "label": "Parakeet TDT 0.6B",
-      "description": "Best for English \u2014 top accuracy and the fastest dictation; never hallucinates on silence. English only.",
+      "id": "parakeet-unified-en-0.6b",
+      "label": "Parakeet Unified 0.6B",
+      "description": "Best for English \u2014 top accuracy for dictation and the model built for streaming (about 1 s behind speech). English only.",
       "recommended": true,
-      "type": "parakeet-tdt",
-      "repo": "FluidInference/parakeet-tdt-0.6b-v2-ov",
-      "revision": "e115adf711921df9378e383d01190901f0057704",
-      "size_bytes": 1206008646,
+      "type": "parakeet-unified",
+      "repo": "FluidInference/parakeet-unified-en-0.6b-ov",
+      "revision": "4bec037e3dcfc11b4c1477333dfdbb525a618160",
+      "size_bytes": 1259743451,
+      "subdir": "streaming/fp16",
       "files": [
         {
-          "name": "config.json",
-          "size": 2
+          "name": "metadata.json",
+          "size": 636
         },
         {
-          "name": "parakeet_decoder.bin",
-          "size": 14429520
+          "name": "nemotron_decoder.bin",
+          "size": 14429488
         },
         {
-          "name": "parakeet_decoder.xml",
-          "size": 35456
+          "name": "nemotron_decoder.xml",
+          "size": 29012
         },
         {
-          "name": "parakeet_encoder.bin",
-          "size": 1185869036
+          "name": "nemotron_encoder.bin",
+          "size": 1239026017
         },
         {
-          "name": "parakeet_encoder.xml",
-          "size": 2087694
+          "name": "nemotron_encoder.xml",
+          "size": 2647427
         },
         {
-          "name": "parakeet_joint.bin",
-          "size": 3452956
+          "name": "nemotron_joint.bin",
+          "size": 3446546
         },
         {
-          "name": "parakeet_joint.xml",
-          "size": 13742
+          "name": "nemotron_joint.xml",
+          "size": 13320
         },
         {
-          "name": "parakeet_melspectogram.bin",
-          "size": 66700
+          "name": "nemotron_preprocessor.bin",
+          "size": 66712
         },
         {
-          "name": "parakeet_melspectogram.xml",
-          "size": 34778
+          "name": "nemotron_preprocessor.xml",
+          "size": 66132
         },
         {
-          "name": "parakeet_vocab.json",
-          "size": 18762
+          "name": "nemotron_vocab.json",
+          "size": 18161
         }
       ]
     },

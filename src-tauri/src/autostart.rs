@@ -74,11 +74,15 @@ fn create_task() -> Result<(), String> {
     };
     // Default task settings would refuse to start on battery and kill the app
     // after 72 hours; both must be explicitly disarmed (zero = no time limit).
+    // The 10 s trigger delay keeps the app out of the logon storm: launching
+    // at second zero raced WebView2 initialization and produced an overlay
+    // window whose content never came up (invisible pill until restart).
     let script = format!(
         "$ErrorActionPreference = 'Stop'\n\
          $user = {user}\n\
          $action = New-ScheduledTaskAction -Execute {exe}\n\
          $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user\n\
+         $trigger.Delay = 'PT10S'\n\
          $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest\n\
          $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)\n\
          Register-ScheduledTask -TaskName {task} -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null\n",

@@ -65,8 +65,8 @@ def main():
         npu_time, npu_ratio = results["NPU"]
         cpu_time, cpu_ratio = results["CPU"]
         print(f"\nverdict: NPU run used {npu_ratio:.2f}x CPU-per-wall vs {cpu_ratio:.2f}x for the CPU run")
-        if model_type(model_dir) == "parakeet-tdt":
-            print("note: Parakeet's TDT decode loop legitimately runs on the CPU; "
+        if model_type(model_dir) == "parakeet-unified":
+            print("note: Parakeet's decode loop legitimately runs on the CPU; "
                   "compare the two ratios rather than expecting near-zero on NPU.")
         if npu_ratio < 0.5 and cpu_ratio > 0.9:
             print("=> inference load is NOT on the CPU when device=NPU: the NPU is doing the work.")

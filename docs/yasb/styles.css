@@ -1,0 +1,397 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   YASB — "Adaptive Islands" theme
+   Near-black rail across the top edge, three rounded islands hugging the
+   widget groups, transparent gaps in between. Monochrome white icons,
+   lavender audio visualizer, pill-style virtual desktops.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+* {
+    font-size: 13px;
+    color: #e6e6ea;
+    font-weight: 600;
+    font-family: "Segoe UI Variable", "Segoe UI", "JetBrainsMono NFP";
+    margin: 0;
+    padding: 0;
+}
+
+/* ── Bar shape ─────────────────────────────────────────────────────────────── */
+.yasb-bar {
+    padding: 0;
+    margin: 0;
+    border: none;
+    background-color: #000000;       /* solid black rail + islands */
+}
+.yasb-bar.adaptive {
+    border: none;
+    -qproperty-islands: true;
+    -qproperty-railheight: 4;        /* thin strip along the very top edge      */
+    -qproperty-islandradius: 16;     /* curve between rail and island           */
+    -qproperty-grouppadding: 8;      /* island breathing room around content    */
+    -qproperty-edgeradius: 0;
+    -qproperty-borderwidth: 0;
+    -qproperty-bordercolor: transparent;
+}
+.yasb-bar.adaptive .widget {
+    background-color: transparent;
+}
+/* The bar is a 3-column grid that hands out spare width on top of each column's
+   natural size, so a wider right group drags the center group left. Giving the
+   left and right groups the same minimum width keeps the center truly centered
+   (islands still hug their widgets; the container itself is invisible). */
+.container-left,
+.container-right  { min-width: 640px; }
+.container-left   { padding: 0 6px 0 8px; }
+.container-center { padding: 0 4px; }
+.container-right  { padding: 0 8px 0 6px; }
+
+/* ── Generic widget ────────────────────────────────────────────────────────── */
+.widget {
+    padding: 0 7px;
+    margin: 0;
+}
+.widget .label {
+    padding: 0 2px 2px 2px;
+}
+.widget .label.alt {
+    padding: 0 2px 2px 2px;
+}
+.icon {
+    font-size: 16px;
+    color: #ffffff;
+}
+
+/* ── Search button (left island) ───────────────────────────────────────────── */
+.search-widget {
+    padding: 0 6px 0 8px;
+}
+.search-widget .label {
+    font-size: 15px;
+    color: #ffffff;
+    padding: 0 2px 3px 2px;
+}
+.search-widget .label:hover {
+    color: #c9c9d1;
+}
+
+/* ── Virtual desktops as pills ─────────────────────────────────────────────── */
+.windows-desktops {
+    padding: 0 6px;
+}
+.windows-desktops .widget-container {
+    background-color: transparent;
+    margin: 0;
+    padding: 0;
+}
+.windows-desktops .ws-btn {
+    border: none;
+    padding: 0;
+    margin: 0 4px;
+    min-width: 12px;
+    max-width: 12px;
+    min-height: 12px;
+    max-height: 12px;
+    border-radius: 6px;
+    background-color: #53535b;
+    color: transparent;
+    font-size: 1px;
+}
+.windows-desktops .ws-btn:hover {
+    background-color: #6d6d77;
+}
+.windows-desktops .ws-btn.active {
+    min-width: 36px;
+    max-width: 36px;
+    background-color: #5b9cf8;
+}
+.windows-desktops .ws-btn.active:hover {
+    background-color: #7ab2ff;
+}
+.windows-desktops .context-menu {
+    background-color: rgba(20, 20, 22, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 8px;
+    padding: 6px 0;
+}
+.windows-desktops .context-menu .menu-item {
+    padding: 6px 18px;
+    font-weight: 500;
+}
+.windows-desktops .context-menu .menu-item:hover {
+    background-color: rgba(255, 255, 255, 0.07);
+    color: #ffffff;
+}
+.windows-desktops .context-menu .separator {
+    margin: 4px 0;
+    height: 1px;
+    background-color: rgba(255, 255, 255, 0.1);
+}
+
+/* ── Active window title ───────────────────────────────────────────────────── */
+.active-window-widget {
+    padding: 0 8px 0 6px;
+}
+.active-window-widget .label {
+    color: #d6d6dd;
+    font-weight: 500;
+}
+.active-window-widget .icon {
+    padding: 0;
+    margin: 0 4px 0 0;
+}
+
+/* ── Audio visualizer (center island) ──────────────────────────────────────── */
+.audio-visualizer-widget {
+    padding: 0 6px;
+    margin: 0;
+}
+.audio-visualizer-widget .widget-container {
+    padding: 0;
+    margin: 0;
+}
+.audio-visualizer-widget .audio-visualizer-canvas {
+    -qproperty-fillbrush: linear-gradient(to right, #22d3ee, #67e8f9, #22d3ee);
+}
+
+/* ── Compact merged monitor: CPU° · GPU° · RAM used ────────────────────────── */
+.stats-widget {
+    padding: 0 7px 0 0;          /* left side comes from the first icon's margin */
+}
+.stats-widget .widget-container {
+    background-color: transparent;
+    border: none;
+    margin: 0;
+    padding: 0;
+}
+.stats-widget .label {
+    color: #e6e6ea;
+    font-weight: 600;
+}
+.stats-widget .icon {
+    font-size: 14px;
+    color: #9d9da7;              /* dim icon, bright number */
+    margin: 0 1px 0 7px;
+}
+
+/* ── Legacy separate monitors (cpu/gpu/memory, not on the bar by default) ──── */
+.cpu-widget,
+.gpu-widget,
+.memory-widget {
+    padding: 0 7px;
+}
+.cpu-widget .widget-container,
+.gpu-widget .widget-container,
+.memory-widget .widget-container {
+    background-color: transparent;
+    border: none;
+    border-radius: 0;
+    margin: 0;
+    padding: 0;
+}
+.cpu-widget .label,
+.gpu-widget .label,
+.memory-widget .label {
+    color: #e6e6ea;
+}
+.cpu-widget .label .prefix,
+.gpu-widget .label .prefix,
+.memory-widget .label .prefix {
+    color: #9d9da7;
+}
+.cpu-widget .icon,
+.gpu-widget .icon,
+.memory-widget .icon {
+    font-size: 14px;
+    color: #ffffff;
+}
+
+/* ── Media ─────────────────────────────────────────────────────────────────── */
+.media-widget {
+    padding: 0 4px 0 2px;
+    margin: 0;
+}
+.media-widget .label {
+    background-color: transparent;
+    color: #d6d6dd;
+    font-weight: 500;
+}
+.media-widget .btn {
+    color: #c3c3cc;
+    padding: 0 3px;
+    margin: 4px 0;
+    font-weight: 500;
+    font-family: "Segoe Fluent Icons";
+}
+.media-widget .btn:hover {
+    color: #ffffff;
+}
+.media-widget .btn.play {
+    background-color: rgba(255, 255, 255, 0.12);
+    border-radius: 14px;
+    font-size: 16px;
+}
+.media-widget .btn.disabled:hover,
+.media-widget .btn.disabled {
+    color: #6f6f79;
+    font-size: 12px;
+    background-color: transparent;
+}
+
+/* ── Microphone / volume ───────────────────────────────────────────────────── */
+.microphone-widget .icon,
+.volume-widget .icon {
+    color: #ffffff;
+    margin: 0 2px 0 0;
+}
+.microphone-widget .icon:hover,
+.volume-widget .icon:hover {
+    color: #c9c9d1;
+}
+.microphone-menu,
+.audio-menu {
+    background-color: rgba(20, 20, 22, 0.75);
+    min-width: 300px;
+}
+.microphone-menu .system-volume-container .volume-slider,
+.audio-menu .system-volume-container .volume-slider {
+    border: none;
+}
+.microphone-menu .microphone-container .device,
+.audio-menu .device {
+    background-color: transparent;
+    border: none;
+    padding: 6px 8px 6px 4px;
+    margin: 2px 0;
+    font-size: 12px;
+    border-radius: 4px;
+}
+.microphone-menu .microphone-container .device.selected,
+.audio-menu .device.selected {
+    background-color: rgba(255, 255, 255, 0.085);
+}
+.microphone-menu .microphone-container .device:hover,
+.audio-menu .device:hover {
+    background-color: rgba(255, 255, 255, 0.06);
+}
+
+/* ── Clock ─────────────────────────────────────────────────────────────────── */
+.clock-widget {
+    padding: 0 7px;
+}
+.clock-widget .label {
+    font-size: 13px;
+    font-weight: 600;
+    color: #ffffff;
+}
+.calendar {
+    background-color: rgba(20, 20, 22, 0.75);
+}
+.calendar .calendar-table,
+.calendar .calendar-table::item {
+    background-color: transparent;
+    color: #e6e6ea;
+    font-family: "Segoe UI Variable", "Segoe UI";
+}
+.calendar .calendar-table::item:selected {
+    background-color: #5b9cf8;
+    color: #ffffff;
+    border-radius: 6px;
+}
+.calendar .day-label,
+.calendar .month-label,
+.calendar .date-label {
+    font-family: "Segoe UI Variable", "Segoe UI";
+    color: #ffffff;
+}
+.calendar .month-label { font-size: 16px; font-weight: 600; }
+.calendar .day-label   { font-size: 24px; font-weight: 700; }
+.calendar .date-label  { font-size: 12px; color: #9d9da7; }
+
+/* ── "…" home menu ─────────────────────────────────────────────────────────── */
+.home-widget {
+    padding: 0 10px 0 7px;
+}
+.home-widget .icon {
+    font-size: 16px;
+    color: #ffffff;
+}
+.home-widget .icon:hover {
+    color: #c9c9d1;
+}
+.home-menu {
+    background-color: rgba(20, 20, 22, 0.75);
+}
+.home-menu .menu-item {
+    padding: 6px 48px 7px 16px;
+    font-size: 12px;
+    font-family: "Segoe UI Variable", "Segoe UI";
+    color: #e6e6ea;
+    font-weight: 600;
+}
+.home-menu .menu-item:hover {
+    background-color: rgba(255, 255, 255, 0.07);
+    color: #ffffff;
+}
+.home-menu .separator {
+    max-height: 1px;
+    background-color: rgba(255, 255, 255, 0.1);
+}
+
+/* ── Optional widgets (not on the bar by default) ──────────────────────────── */
+.win-button-widget .label {
+    font-size: 18px;
+}
+.weather-widget .icon {
+    font-size: 16px;
+    margin: 0 2px 1px 0;
+}
+.weather-widget .icon.sunnyDay   { color: rgb(221, 210, 107); }
+.weather-widget .icon.clearNight { color: rgb(107, 189, 221); font-size: 22px; margin: 1px 2px 0 0; }
+
+/* Power menu popup */
+.uptime {
+    font-size: 14px;
+    margin-bottom: 10px;
+    color: #ffffff;
+    font-weight: 600;
+    font-family: "Segoe UI";
+}
+.power-menu-widget .label {
+    color: #f38ba8;
+    font-size: 13px;
+}
+.power-menu-popup {
+    background-color: rgba(20, 20, 22, 0.92);
+    border-radius: 12px;
+    border: 4px solid rgb(38, 38, 42);
+}
+.power-menu-popup .button {
+    padding: 0;
+    width: 240px;
+    height: 120px;
+    border-radius: 8px;
+    background-color: rgb(38, 38, 42);
+    font-family: "Segoe UI";
+    color: white;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    margin: 8px;
+}
+.power-menu-popup .button.hover {
+    background-color: rgb(52, 52, 58);
+    border: 1px solid rgb(52, 52, 58);
+}
+.power-menu-popup .button .label {
+    margin-bottom: 8px;
+    font-size: 16px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.95);
+    font-family: "Segoe UI";
+}
+.power-menu-popup .button .icon {
+    font-size: 48px;
+    padding-top: 8px;
+    color: rgba(255, 255, 255, 0.25);
+}
+.power-menu-popup .button.cancel .icon    { color: rgba(243, 139, 168, 0.55); }
+.power-menu-popup .button.cancel .label   { color: rgba(243, 139, 168, 0.95); }
+.power-menu-popup .button.shutdown .icon  { color: rgba(91, 156, 248, 0.55); }
+.power-menu-popup .button.shutdown .label { color: rgba(91, 156, 248, 0.95); }

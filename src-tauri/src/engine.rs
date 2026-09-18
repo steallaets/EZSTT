@@ -21,6 +21,15 @@ use tauri::{AppHandle, Emitter, Manager};
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// `resolved.transcripts_dir` from the engine's last config event: the
+/// engine owns the data-dir layout (dev vs installed vs EZSTT_DIR), so the
+/// shell learns the folder from it rather than deriving its own.
+static TRANSCRIPTS_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+pub fn transcripts_dir() -> Option<PathBuf> {
+    TRANSCRIPTS_DIR.lock().unwrap().clone()
+}
+
 pub struct Engine {
     stdin: Mutex<Option<ChildStdin>>,
     pending: Mutex<HashMap<u64, SyncSender<Value>>>,
@@ -128,12 +137,26 @@ fn engine_command(app: &AppHandle) -> Result<Vec<String>, String> {
 }
 
 fn log_path() -> Option<PathBuf> {
-    let dir = match std::env::var_os("EZSTT_DIR") {
-        Some(d) => PathBuf::from(d).join("logs"),
-        None => PathBuf::from(std::env::var_os("APPDATA")?).join("EZSTT/logs"),
-    };
-    fs::create_dir_all(&dir).ok()?;
-    Some(dir.join("engine.log"))
+    Some(crate::applog::logs_dir()?.join("engine.log"))
+}
+
+/// Rotate once past this size (kept as engine.log.1). A mic that fails to
+/// open retried every 5 s for two months and left an 83 MB engine.log.
+const LOG_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// engine.log opened for append, rotated first when oversized. Called once
+/// per engine spawn, when no stderr pump holds the previous handle.
+fn open_engine_log() -> Option<fs::File> {
+    let path = log_path()?;
+    let oversized = fs::metadata(&path).map(|m| m.len() > LOG_ROTATE_BYTES).unwrap_or(false);
+    if oversized {
+        let rotated = path.with_extension("log.1");
+        let _ = fs::remove_file(&rotated); // rename fails on an existing target
+        if let Err(e) = fs::rename(&path, &rotated) {
+            crate::applog::log(&format!("engine.log rotation failed: {e}"));
+        }
+    }
+    fs::OpenOptions::new().create(true).append(true).open(path).ok()
 }
 
 /// Every state transition, whichever thread noticed it: tray icon + overlay
@@ -142,6 +165,7 @@ fn log_path() -> Option<PathBuf> {
 /// exactly the display-change case it exists for - would stall them).
 fn on_state(app: &AppHandle, state: &str) {
     crate::tray::update(app, state);
+    crate::overlay::note_state(state);
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || crate::overlay::reassert(&handle));
 }
@@ -160,7 +184,7 @@ pub fn spawn_supervisor(app: AppHandle, engine: Arc<Engine>) {
             match run_once(&app, &engine) {
                 Ok(()) => {}
                 Err(e) => {
-                    eprintln!("engine spawn failed: {e}");
+                    crate::applog::log(&format!("engine spawn failed: {e}"));
                     emit_state(&app, "ERROR", &format!("engine failed to start: {e}"));
                 }
             }
@@ -172,11 +196,13 @@ pub fn spawn_supervisor(app: AppHandle, engine: Arc<Engine>) {
             restarts.retain(|t| now.duration_since(*t) < Duration::from_secs(60));
             restarts.push(now);
             if restarts.len() >= 3 {
-                emit_state(&app, "ERROR", "engine keeps crashing — not restarting");
+                crate::applog::log("engine keeps crashing - not restarting");
+                emit_state(&app, "ERROR", "engine keeps crashing, not restarting");
                 crash_dialog(&app);
                 return;
             }
-            emit_state(&app, "ERROR", "engine stopped — restarting…");
+            crate::applog::log("engine stopped - restarting");
+            emit_state(&app, "ERROR", "engine stopped, restarting…");
             std::thread::sleep(Duration::from_millis(500));
         }
     });
@@ -194,6 +220,7 @@ fn run_once(app: &AppHandle, engine: &Arc<Engine>) -> Result<(), String> {
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW);
     let mut child: Child = cmd.spawn().map_err(|e| format!("{}: {e}", argv[0]))?;
+    crate::applog::log(&format!("engine spawned (pid {})", child.id()));
 
     let stdout = child.stdout.take().expect("stdout piped");
     let stderr = child.stderr.take().expect("stderr piped");
@@ -201,9 +228,7 @@ fn run_once(app: &AppHandle, engine: &Arc<Engine>) -> Result<(), String> {
 
     // stderr -> log file (the engine's human-readable logs)
     std::thread::spawn(move || {
-        let mut log = log_path().and_then(|p| {
-            fs::OpenOptions::new().create(true).append(true).open(p).ok()
-        });
+        let mut log = open_engine_log();
         for line in BufReader::new(stderr).lines().map_while(Result::ok) {
             if let Some(f) = log.as_mut() {
                 let _ = writeln!(f, "{line}");
@@ -228,12 +253,31 @@ fn run_once(app: &AppHandle, engine: &Arc<Engine>) -> Result<(), String> {
             Some("hello") => {
                 let v = msg.get("version").and_then(Value::as_str).unwrap_or("?");
                 if v != app.package_info().version.to_string() {
-                    eprintln!("engine version {v} != app {}", app.package_info().version);
+                    crate::applog::log(&format!(
+                        "engine version {v} != app {}",
+                        app.package_info().version
+                    ));
                 }
             }
             Some("config") => {
                 let state = msg.get("state").and_then(Value::as_str).unwrap_or("LOADING");
                 crate::tray::update(app, state);
+                let cfg = msg.get("config");
+                let placement = cfg
+                    .and_then(|c| c.get("overlay_placement"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("bottom");
+                if crate::overlay::set_placement(placement) {
+                    let handle = app.clone();
+                    let _ = app.run_on_main_thread(move || crate::overlay::reassert(&handle));
+                }
+                if let Some(dir) = msg
+                    .get("resolved")
+                    .and_then(|r| r.get("transcripts_dir"))
+                    .and_then(Value::as_str)
+                {
+                    *TRANSCRIPTS_DIR.lock().unwrap() = Some(PathBuf::from(dir));
+                }
             }
             Some("state") => {
                 let state = msg.get("state").and_then(Value::as_str).unwrap_or("");
@@ -242,12 +286,21 @@ fn run_once(app: &AppHandle, engine: &Arc<Engine>) -> Result<(), String> {
                     crate::open_settings(app); // first-run: lead with the model download
                 }
             }
+            Some("stream") => {
+                // streaming lifecycle -> tray menu text/tooltip
+                match msg.get("kind").and_then(Value::as_str) {
+                    Some("started") => crate::tray::set_recording(app, true),
+                    Some("stopped") | Some("error") => crate::tray::set_recording(app, false),
+                    _ => {}
+                }
+            }
             _ => {}
         }
         let _ = app.emit("engine-event", msg);
     }
 
-    // EOF: engine exited
+    // EOF: engine exited (and any recording with it)
+    crate::tray::set_recording(app, false);
     *engine.stdin.lock().unwrap() = None;
     let _ = child.wait();
     Ok(())

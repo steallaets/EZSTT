@@ -44,3 +44,8 @@ def default_cache_dir() -> Path:
     if not IS_FROZEN and "EZSTT_DIR" not in os.environ:
         return app_dir() / ".ov_cache"
     return app_dir() / "cache"
+
+
+def transcripts_dir() -> Path:
+    """Streaming-mode session transcripts (<id>.jsonl / .md / optional .wav)."""
+    return app_dir() / "transcripts"

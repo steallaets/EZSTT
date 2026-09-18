@@ -16,16 +16,18 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OUT = REPO_ROOT / "engine" / "ezstt" / "models_manifest.json"
 
-# (manifest id, HF repo, label, description, recommended, type)
+# (manifest id, HF repo, label, description, recommended, type[, subdir])
+# subdir: the repo folder to take (exports that ship several precisions or
+# modes); files are stored flat in the model dir
 # Deferred candidates: OpenVINO/whisper-medium.en-int8-ov (distil-large beats it
 # on speed and accuracy), OpenVINO/distil-whisper-large-v3-int4-ov (needs a WER
 # spot-check vs int8 before shipping).
 MODELS = [
-    ("parakeet-tdt-0.6b-v2", "FluidInference/parakeet-tdt-0.6b-v2-ov",
-     "Parakeet TDT 0.6B",
-     "Best for English — top accuracy and the fastest dictation; never "
-     "hallucinates on silence. English only.",
-     True, "parakeet-tdt"),
+    ("parakeet-unified-en-0.6b", "FluidInference/parakeet-unified-en-0.6b-ov",
+     "Parakeet Unified 0.6B",
+     "Best for English — top accuracy for dictation and the model built for "
+     "streaming (about 1 s behind speech). English only.",
+     True, "parakeet-unified", "streaming/fp16"),
     ("distil-whisper-large-v3-int8", "OpenVINO/distil-whisper-large-v3-int8-ov",
      "Distil-Whisper Large v3",
      "Whisper Large v3 accuracy at ~2x the speed, English only. First-use "
@@ -58,7 +60,8 @@ def api(url):
 
 def main():
     models = []
-    for model_id, repo, label, description, recommended, model_type in MODELS:
+    for model_id, repo, label, description, recommended, model_type, *rest in MODELS:
+        subdir = rest[0] if rest else None
         info = api(f"https://huggingface.co/api/models/{repo}")
         sha = info["sha"]
         tree = api(f"https://huggingface.co/api/models/{repo}/tree/{sha}?recursive=true")
@@ -68,7 +71,12 @@ def main():
                 continue
             if any(d in item["path"].split("/") for d in SKIP_DIRS):
                 continue
-            entry = {"name": item["path"], "size": item["size"]}
+            name = item["path"]
+            if subdir:
+                if not name.startswith(subdir + "/"):
+                    continue
+                name = name[len(subdir) + 1:]
+            entry = {"name": name, "size": item["size"]}
             lfs = item.get("lfs")
             if lfs and lfs.get("sha256"):
                 entry["sha256"] = lfs["sha256"]
@@ -84,13 +92,14 @@ def main():
             "repo": repo,
             "revision": sha,
             "size_bytes": total,
+            **({"subdir": subdir} if subdir else {}),
             "files": files,
         })
 
     manifest = {
         # bump when the shipped catalog changes: a local models/manifest.json
         # override only wins if its manifest_version is higher
-        "manifest_version": 2,
+        "manifest_version": 4,
         "generated": time.strftime("%Y-%m-%d"),
         "models": models,
     }

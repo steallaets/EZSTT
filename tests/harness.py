@@ -17,6 +17,23 @@ from pathlib import Path
 TESTS = Path(__file__).resolve().parent
 REPO = TESTS.parent
 TEST_WAV = TESTS / "test_phrase.wav"
+# the dev exports the model-loading tests use, and the device they load on
+# (the NPU by default; EZSTT_TEST_DEVICE=CPU on a machine without one)
+UNIFIED_MODEL = REPO / "models" / "parakeet-unified-en-0.6b"
+DEVICE = os.environ.get("EZSTT_TEST_DEVICE", "NPU")
+
+_checks = 0
+
+
+def ok(label):
+    """Count and print one passed check (the tests' running tally)."""
+    global _checks
+    _checks += 1
+    print(f"  ok {_checks:2d}  {label}")
+
+
+def passed(what):
+    print(f"\nPASS: {_checks} {what} green")
 
 
 def fail(msg, proc=None):

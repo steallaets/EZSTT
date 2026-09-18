@@ -1,4 +1,4 @@
-"""Transcriber loading: Whisper (OpenVINO GenAI) or Parakeet TDT (OpenVINO).
+"""Transcriber loading: Whisper (OpenVINO GenAI) or Parakeet-Unified (OpenVINO).
 
 The device is passed explicitly ("NPU" by default); OpenVINO raises if the
 model cannot be compiled for that device - there is no silent fallback.
@@ -19,11 +19,12 @@ from pathlib import Path
 import numpy as np
 
 _WHISPER_SENTINEL = "openvino_encoder_model.xml"
-_PARAKEET_SENTINEL = "parakeet_encoder.xml"
+_UNIFIED_SENTINEL = "nemotron_encoder.xml"  # FluidInference's unified/nemotron exports
 
 
 def model_type(path) -> str | None:
-    """"whisper" | "parakeet-tdt" | None, sniffed from directory contents.
+    """"whisper" | "parakeet-unified" | None, sniffed from directory
+    contents.
 
     A falsy path (the "no model selected" sentinel) is never a model dir; guard
     it explicitly so we don't route Path("") -> Path(".") into a cwd sniff."""
@@ -32,8 +33,8 @@ def model_type(path) -> str | None:
     p = Path(path)
     if (p / _WHISPER_SENTINEL).exists():
         return "whisper"
-    if (p / _PARAKEET_SENTINEL).exists():
-        return "parakeet-tdt"
+    if (p / _UNIFIED_SENTINEL).exists():
+        return "parakeet-unified"
     return None
 
 
@@ -44,11 +45,11 @@ def is_model_dir(path) -> bool:
 
 def create_transcriber(model_dir, device="NPU", language="en", cache_dir=None):
     kind = model_type(model_dir)
-    if kind == "parakeet-tdt":
-        # lazy import: keeps the (default) Whisper startup path unchanged
-        from ezstt.parakeet import ParakeetTranscriber
+    if kind == "parakeet-unified":
+        # lazy import: keeps the Whisper startup path unchanged
+        from ezstt.parakeet import SPECS, ParakeetTranscriber
         return ParakeetTranscriber(model_dir, device=device, language=language,
-                                   cache_dir=cache_dir)
+                                   cache_dir=cache_dir, spec=SPECS[kind])
     if kind == "whisper":
         return WhisperTranscriber(model_dir, device=device, language=language,
                                   cache_dir=cache_dir)

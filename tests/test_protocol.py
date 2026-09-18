@@ -14,9 +14,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-from harness import REPO, TEST_WAV, Client, fail
-
-DEV_MODEL = REPO / "models" / "whisper-base-int8"
+from harness import DEVICE, TEST_WAV, UNIFIED_MODEL as DEV_MODEL, Client, fail
 
 
 def main():
@@ -125,15 +123,15 @@ def main():
 
             if DEV_MODEL.is_dir():
                 r = c.request("set_config",
-                              {"model": str(DEV_MODEL), "device": "CPU"})
+                              {"model": str(DEV_MODEL), "device": DEVICE})
                 if not r["ok"]:
                     fail(f"set_config model failed: {r}")
                 c.wait_state("LOADING", 10, "LOADING after model set")
-                c.wait_state("READY", 120, "READY after CPU load")
+                c.wait_state("READY", 600, f"READY after {DEVICE} load")
                 r = c.request("get_config")
                 if not r["result"]["resolved"]["model_installed"]:
                     fail("model_installed should be true after load")
-                ok("model swap: LOADING -> READY on CPU")
+                ok(f"model swap: LOADING -> READY on {DEVICE}")
             else:
                 print(f"  --    skipped model-load check ({DEV_MODEL} not present)")
 

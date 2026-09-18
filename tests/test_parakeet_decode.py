@@ -15,21 +15,19 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "engine"))
 
-from ezstt.parakeet import (BLANK, DURATIONS, MAX_SYMS_PER_FRAME, NUM_TOKENS,
-                            detokenize, greedy_tdt_decode)
-
-checks = 0
-
-
-def ok(label):
-    global checks
-    checks += 1
-    print(f"  ok {checks:2d}  {label}")
+from harness import ok, passed  # noqa: E402
+from ezstt.parakeet import (BLANK, DURATIONS, MAX_SYMS_PER_FRAME, NUM_TOKENS,  # noqa: E402
+                            detokenize, greedy_tdt_decode, tdt_decode_span)
 
 
-def make_fakes(script):
-    """script: {frame_t: [(token, dur), ...]} - what the fake joint returns for
-    the i-th call on frame t (the last pair repeats if called again)."""
+def make_fakes(script, by_state=False, rnnt=False):
+    """Scripted prediction net + joint. script: {frame_t: [(token, dur), ...]}.
+    The joint reads the frame index out of enc_frame[0] and picks the i-th
+    entry for frame t, where i is the call count on that frame - or, with
+    by_state, the entry after the last-emitted token (dec_out carries it),
+    which makes it a pure function of (frame, state) like the real joint, so
+    re-decoding a frame with the same state (the tentative lookahead) gives
+    the same answer. rnnt: return token logits only (duration is implied)."""
     calls = {"joint": 0, "per_frame": {}}
 
     def decode_step(token, h, c):
@@ -38,14 +36,18 @@ def make_fakes(script):
 
     def joint_step(enc_frame, dec_out):
         calls["joint"] += 1
-        t = int(enc_frame[0])
+        t = int(round(float(enc_frame[0])))
         i = calls["per_frame"].get(t, 0)
         calls["per_frame"][t] = i + 1
         seq = script.get(t, [(BLANK, 1)])
+        if by_state:
+            last = int(dec_out[0])
+            i = next((j + 1 for j, (tok, _) in enumerate(seq) if tok == last), 0)
         token, dur = seq[min(i, len(seq) - 1)]
-        logits = np.full(NUM_TOKENS + len(DURATIONS), -1e9, dtype=np.float32)
+        logits = np.full(NUM_TOKENS + (0 if rnnt else len(DURATIONS)), -1e9, dtype=np.float32)
         logits[token] = 0.0
-        logits[NUM_TOKENS + dur] = 0.0
+        if not rnnt:
+            logits[NUM_TOKENS + dur] = 0.0
         return logits
 
     return decode_step, joint_step, calls
@@ -94,7 +96,15 @@ def main():
     assert detokenize([], vocab) == ""
     ok("SentencePiece detokenization")
 
-    print(f"\nPASS: {checks} decode-loop checks green")
+    # an RNNT joint (token logits only): stay on the frame after a token,
+    # move one frame after a blank - the same loop, duration implied
+    d, j, calls = make_fakes({0: [(5, 9), (6, 9), (BLANK, 9)], 2: [(7, 9), (BLANK, 9)]}, rnnt=True)
+    (_, _, _, tokens), t_final = tdt_decode_span(frames, 0, 4, d, j)
+    # frame 0: 5, 6, blank (3 calls); frames 1 and 3: blank; frame 2: 7, blank
+    assert tokens == [5, 6, 7] and t_final == 4 and calls["joint"] == 7, (tokens, t_final, calls)
+    ok("RNNT logits (no duration head) decode as duration 0")
+
+    passed("decode-loop checks")
 
 
 if __name__ == "__main__":
