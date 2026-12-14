@@ -233,6 +233,12 @@ class Server:
         if unknown:
             raise ProtocolError("unknown_key", f"unknown config keys: {', '.join(unknown)}")
         patch = self._validate_patch(params)
+        if patch.get("offline_only", self.cfg.offline_only):
+            if patch.get("forward_enabled"):
+                raise ProtocolError("offline", "Disable Offline Only first")
+            patch["forward_enabled"] = False
+        if "forward_url" in patch and patch["forward_url"] != self.cfg.forward_url:
+            patch.setdefault("forward_token", "")
         cfg, app = self.cfg, self.app
 
         if app and (app.is_capturing or self.stream.live) and set(patch) & {
@@ -261,7 +267,7 @@ class Server:
                 else:
                     self._send({"event": "state", "state": "NO_MODEL",
                                 "detail": f"model {cfg.model!r} is not installed"})
-        if changed & {"forward_enabled", "forward_url", "forward_token", "forward_device"}:
+        if changed & {"offline_only", "forward_enabled", "forward_url", "forward_token", "forward_device"}:
             self._restart_forwarder()
         return self._emit_config()
 
@@ -520,10 +526,10 @@ class Server:
 
     def _restart_forwarder(self):
         self._stop_forwarder()
-        if self.cfg.forward_enabled and self.cfg.forward_url:
-            self.forwarder = Forwarder(self.stream.hub, self.stream, self.cfg, self._engine_status, self._send)
+        if not self.cfg.offline_only and self.cfg.forward_enabled and self.cfg.forward_url:
+            self.forwarder = Forwarder(self.stream.hub, self.cfg, self._send)
             self.forwarder.start()
-            print(f"[forward] -> {self.cfg.forward_url} as {self.forwarder.device}")
+
         self._send({"event": "forward", **self._forward_payload()})
 
 

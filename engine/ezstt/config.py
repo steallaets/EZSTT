@@ -8,6 +8,7 @@ patch obey the same rules.
 """
 
 import json
+from urllib.parse import urlsplit
 from pathlib import Path
 
 from ezstt import paths
@@ -38,6 +39,7 @@ DEFAULTS = {
     # streaming mode (continuous transcription)
     "stream_save_audio": False,      # also keep the session audio as <id>.wav
     # forward the streaming session to a server (outbound HTTPS, bearer token)
+    "offline_only": True,
     "forward_enabled": False,
     "forward_url": "",               # e.g. https://transcripts.example.com
     "forward_token": "",
@@ -61,7 +63,7 @@ NUMERIC_LIMITS = {  # key -> (cast, min, max)
     "overlay_opacity": (float, 0.3, 1.0),
 }
 _BOOL_KEYS = ("restore_clipboard", "keep_mic_open", "overlay",
-              "stream_save_audio", "forward_enabled")
+              "stream_save_audio", "forward_enabled", "offline_only")
 
 
 def validate_value(key, value):
@@ -104,8 +106,10 @@ def validate_value(key, value):
             raise ValueError("cache_dir must be null or a path")
     elif key == "forward_url":
         value = str(value or "").strip().rstrip("/")
-        if value and not (value.startswith("http://") or value.startswith("https://")):
-            raise ValueError("forward_url must start with http:// or https://")
+        url = urlsplit(value)
+        if value and (url.scheme != "https" or not url.hostname or url.username is not None
+                      or url.query or url.fragment or "\\" in value or any(c.isspace() for c in value)):
+            raise ValueError("Use an HTTPS server URL without credentials or query parameters")
     elif key in ("forward_token", "forward_device"):
         value = str(value or "").strip()
         if key == "forward_device" and len(value) > 64:
