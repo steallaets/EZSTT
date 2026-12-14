@@ -538,7 +538,7 @@ function syncControls() {
 let lastModelDir: string | undefined;
 
 function applyPayload(payload: ConfigPayload) {
-  if (selectLanguage(payload.config.ui_language)) {
+  if (selectLanguage(payload.locale ?? payload.config.ui_language)) {
     location.reload();
     return;
   }
@@ -1030,7 +1030,8 @@ $("restart").onclick = () => invoke("restart_engine").catch(showError);
 document.querySelectorAll<HTMLElement>("[data-folder]").forEach(btn => {
   btn.onclick = () => invoke("open_folder", {kind:btn.dataset.folder}).catch(showError);
 });
-void listen<string>("settings-tab", event => activateTab(event.payload));
+async function takeTab() { const tab = await invoke<string | null>("take_tab"); if (tab) activateTab(tab); }
+void listen("settings-tab", takeTab).then(takeTab);
 const fields: Record<string,string> = {
   version:"Version", model:"Model", device:"Processor", state:"Engine", mic:"Microphone",
   active:"Capture", duration:"Duration (s)", inference:"Inference (s)", latency:"Latency (s)",

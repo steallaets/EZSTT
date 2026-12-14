@@ -74,6 +74,7 @@ class App:
         self.cfg = cfg
         self.source = source
         self.transcriber = transcriber
+        self.paused = False
         self.metrics = {}
         self._queue = queue.Queue()
         self._capturing = False
@@ -87,7 +88,7 @@ class App:
         self._watchdog = None
         self._observers = []
         self.hotkey = HotkeyListener(
-            cfg.hotkey, cfg.mode, self._on_activate, self._on_deactivate
+            cfg.hotkey, cfg.mode, self._on_activate, self._on_deactivate, self.cancel
         )
 
     # -- observers ---------------------------------------------------------
@@ -119,7 +120,22 @@ class App:
 
     # -- state machine ------------------------------------------------------
 
+    def cancel(self):
+        self._on_deactivate(cancel=True)
+
+    def pause(self, paused):
+        with self._hotkey_lock:
+            self.paused = paused
+            if paused:
+                self.hotkey.stop()
+                self.cancel()
+            elif not self._loading:
+                self.hotkey.start()
+        self._emit("PAUSED" if paused else ("READY" if self.transcriber else "NO_MODEL"))
+
     def _on_activate(self):
+        if self.paused:
+            return
         if self._loading:
             self._emit("LOADING", "model is still loading, try again in a moment")
             return
@@ -252,7 +268,7 @@ class App:
         genuinely-live interactions itself; only a model load (hook parked on
         purpose) is knowledge it doesn't have."""
         while not self._stop.wait(REARM_INTERVAL_S):
-            if self._loading:
+            if self._loading or self.paused:
                 continue
             try:
                 with self._hotkey_lock:
@@ -283,10 +299,11 @@ class App:
 
     def apply_hotkey(self, spec: str, mode: str):
         """Swap the global hotkey live. Caller must have validated spec."""
-        new = HotkeyListener(spec, mode, self._on_activate, self._on_deactivate)
+        new = HotkeyListener(spec, mode, self._on_activate, self._on_deactivate, self.cancel)
         with self._hotkey_lock:
             old = self.hotkey
-            new.start()
+            if not self.paused:
+                new.start()
             self.hotkey = new
             if old is not None:
                 old.stop()
@@ -329,6 +346,7 @@ class App:
             finally:
                 self._loading = False
                 with self._hotkey_lock:
-                    self.hotkey.start()  # re-read: apply_hotkey may have swapped it
+                    if not self.paused and not self._stop.is_set():
+                        self.hotkey.start()
 
         threading.Thread(target=work, daemon=True).start()

@@ -15,6 +15,7 @@ export interface EngineError {
 }
 
 export interface ConfigPayload {
+  locale?: string;
   config: Record<string, unknown>;
   resolved: {
     model_dir: string;

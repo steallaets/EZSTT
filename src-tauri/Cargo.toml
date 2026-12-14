@@ -1,8 +1,8 @@
 [package]
-name = "ezstt"
+name = "rechnik"
 version = "1.2.0"
 description = "Push-to-talk dictation on the Intel NPU"
-authors = ["Aurick"]
+authors = ["Rechnik contributors", "Aurick (original EZSTT)"]
 license = "MIT"
 homepage = "https://github.com/aurickk"
 edition = "2021"
@@ -20,6 +20,7 @@ serde_json = "1"
 # overlay.rs: WebView2 ProcessFailed telemetry (same versions wry pins)
 webview2-com = "0.38"
 windows-core = "0.61"
+windows-sys = { version = "0.61", features = ["Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security"] }
 
 [profile.release]
 strip = true

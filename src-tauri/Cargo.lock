@@ -967,7 +967,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "ezstt"
+name = "rechnik"
 version = "1.2.0"
 dependencies = [
  "serde",
@@ -979,6 +979,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "webview2-com",
  "windows-core 0.61.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

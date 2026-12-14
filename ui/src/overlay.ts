@@ -35,7 +35,7 @@ const pill = mountPill(stage);
 
 function applyConfig(payload: ConfigPayload) {
   const cfg = payload.config ?? {};
-  selectLanguage(cfg.ui_language);
+  selectLanguage(payload.locale ?? cfg.ui_language);
   pill.setEnabled(cfg.overlay !== false);
   if (typeof cfg.silence_threshold === "number") pill.setThreshold(cfg.silence_threshold);
   const opacity =

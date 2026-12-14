@@ -12,11 +12,12 @@ import ctypes
 import threading
 import traceback
 
-from pynput import keyboard
+from pynput import keyboard, mouse
 from pynput.keyboard import Key
 
 # each hotkey part maps to the set of virtual-key codes that satisfy it
 _NAMED = {
+    "mouse4": {5}, "mouse5": {6},
     "ctrl": {Key.ctrl_l, Key.ctrl_r},
     "left ctrl": {Key.ctrl_l},
     "right ctrl": {Key.ctrl_r},
@@ -119,7 +120,9 @@ class HotkeyListener:
     Key auto-repeat is filtered out by tracking the currently-down set.
     """
 
-    def __init__(self, hotkey: str, mode: str, on_activate, on_deactivate):
+    def __init__(self, hotkey: str, mode: str, on_activate, on_deactivate, on_cancel=None):
+        self._mouse = None
+        self._on_cancel = on_cancel
         self._combo = parse_hotkey(hotkey)
         # the hook filter runs for every keystroke system-wide: ignore keys
         # that can never affect the combo before taking the lock
@@ -142,6 +145,10 @@ class HotkeyListener:
         return all(self._down & part for part in self._combo)
 
     def _handle_press(self, key):
+        if key == Key.esc and self._active and self._on_cancel:
+            self.notify_forced_stop()
+            _fire_safely(self._on_cancel)
+            return
         self._press_vk(_vk_of(key))
 
     def _handle_release(self, key):
@@ -256,8 +263,19 @@ class HotkeyListener:
             on_press=self._handle_press, on_release=self._handle_release, **kwargs
         )
         self._listener.start()
+        if self._relevant.intersection({5, 6}):
+            self._mouse = mouse.Listener(on_click=self._click)
+            self._mouse.start()
+
+    def _click(self, x, y, button, pressed, *args):
+        vk = {"x1": 5, "x2": 6}.get(button.name)
+        if vk in self._relevant:
+            (self._press_vk if pressed else self._release_vk)(vk)
 
     def stop(self):
+        if self._mouse is not None:
+            self._mouse.stop()
+            self._mouse = None
         if self._listener is not None:
             self._listener.stop()
             self._listener = None

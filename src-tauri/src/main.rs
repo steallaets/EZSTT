@@ -7,21 +7,29 @@
 mod applog;
 mod autostart;
 mod engine;
+mod job;
 mod overlay;
 mod tray;
 
 use engine::Engine;
 use serde_json::Value;
 use std::sync::Arc;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 /// Single generic bridge: the webviews speak the engine protocol directly.
 #[tauri::command]
 async fn engine_request(
     engine: tauri::State<'_, Arc<Engine>>,
+    window: tauri::WebviewWindow,
     cmd: String,
     params: Option<Value>,
 ) -> Result<Value, Value> {
+    if window.label() != "settings" && !matches!(cmd.as_str(), "get_config" | "stream_status") {
+        return Err(serde_json::json!({"code":"denied","message":"Settings only"}));
+    }
+    if cmd == "shutdown" {
+        return Err(serde_json::json!({"code":"denied","message":"Use Quit"}));
+    }
     let engine = engine.inner().clone();
     tauri::async_runtime::spawn_blocking(move || engine.request(&cmd, params))
         .await
@@ -88,7 +96,11 @@ pub fn stream_toggle(app: &AppHandle) {
         let Some(engine) = app.try_state::<Arc<Engine>>() else {
             return;
         };
-        let cmd = if tray::is_recording() { "stream_stop" } else { "stream_start" };
+        let cmd = if tray::is_recording() {
+            "stream_stop"
+        } else {
+            "stream_start"
+        };
         if let Err(e) = engine.request(cmd, None) {
             applog::log(&format!("tray {cmd} failed: {e}"));
             // surface the reason (no model, mic missing, ...) where it can be read
@@ -119,15 +131,12 @@ pub fn open_settings(app: &AppHandle) {
             let _ = win.set_focus();
             return;
         }
-        let built = WebviewWindowBuilder::new(
-            &handle,
-            "settings",
-            WebviewUrl::App("settings.html".into()),
-        )
-        .title("EZ Speech-to-Text")
-        .inner_size(860.0, 640.0)
-        .min_inner_size(720.0, 560.0)
-        .build();
+        let built =
+            WebviewWindowBuilder::new(&handle, "settings", WebviewUrl::App("settings.html".into()))
+                .title("Rechnik")
+                .inner_size(860.0, 640.0)
+                .min_inner_size(720.0, 560.0)
+                .build();
         match built {
             Ok(win) => {
                 let hide = win.clone();
@@ -143,6 +152,47 @@ pub fn open_settings(app: &AppHandle) {
     });
 }
 
+static TAB: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+pub fn open_tab(app: &AppHandle, name: &str) {
+    *TAB.lock().unwrap() = Some(name.into());
+    open_settings(app);
+    let _ = app.emit_to("settings", "settings-tab", name.to_owned());
+}
+
+#[tauri::command]
+fn take_tab() -> Option<String> {
+    TAB.lock().unwrap().take()
+}
+
+#[tauri::command]
+async fn restart_engine(engine: tauri::State<'_, Arc<Engine>>) -> Result<(), String> {
+    let engine = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || engine.restart())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_folder(kind: String) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let root = engine::transcripts_dir()
+        .and_then(|dir| dir.parent().map(|p| p.to_owned()))
+        .ok_or("Engine unavailable")?;
+    let dir = match kind.as_str() {
+        "logs" => applog::logs_dir().ok_or("Logs unavailable")?,
+        "config" => root,
+        "models" => root.join("models"),
+        _ => return Err("Unknown folder".into()),
+    };
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::process::Command::new("explorer")
+        .arg(dir)
+        .creation_flags(engine::CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
@@ -155,6 +205,9 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             engine_request,
+            restart_engine,
+            open_folder,
+            take_tab,
             autostart::autostart_get,
             autostart::autostart_set,
             quit_app,
@@ -165,10 +218,7 @@ fn main() {
             overlay::overlay_pong
         ])
         .setup(|app| {
-            applog::log(&format!(
-                "EZSTT {} starting",
-                app.package_info().version
-            ));
+            applog::log(&format!("Rechnik {} starting", app.package_info().version));
             let engine = Arc::new(Engine::new());
             app.manage(engine.clone());
             tray::create_tray(app.handle())?;
@@ -180,7 +230,9 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while building EZSTT")
         .run(|app, event| match event {
-            tauri::RunEvent::ExitRequested { code: None, api, .. } => {
+            tauri::RunEvent::ExitRequested {
+                code: None, api, ..
+            } => {
                 // tauri asks to exit when its last window is destroyed; this
                 // is a tray app whose overlay watchdog destroys and rebuilds
                 // windows. Only quit() (app.exit -> code Some) may end it.

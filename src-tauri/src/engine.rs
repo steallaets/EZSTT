@@ -35,6 +35,8 @@ pub struct Engine {
     pending: Mutex<HashMap<u64, SyncSender<Value>>>,
     next_id: AtomicU64,
     quitting: AtomicBool,
+    restarting: AtomicBool,
+    job: Mutex<Option<std::os::windows::io::OwnedHandle>>,
 }
 
 impl Engine {
@@ -44,13 +46,19 @@ impl Engine {
             pending: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(0),
             quitting: AtomicBool::new(false),
+            restarting: AtomicBool::new(false),
+            job: Mutex::new(None),
         }
     }
 
     /// Send a request and block until its response envelope (or fail fast on
     /// a dead engine / timeout).
-    fn send_and_wait(&self, cmd: &str, params: Option<Value>, timeout: Duration)
-                     -> Result<Value, Value> {
+    fn send_and_wait(
+        &self,
+        cmd: &str,
+        params: Option<Value>,
+        timeout: Duration,
+    ) -> Result<Value, Value> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
         let (tx, rx) = sync_channel(1);
         self.pending.lock().unwrap().insert(id, tx);
@@ -62,9 +70,7 @@ impl Engine {
         {
             let mut guard = self.stdin.lock().unwrap();
             let ok = match guard.as_mut() {
-                Some(stdin) => {
-                    writeln!(stdin, "{line}").is_ok() && stdin.flush().is_ok()
-                }
+                Some(stdin) => writeln!(stdin, "{line}").is_ok() && stdin.flush().is_ok(),
                 None => false,
             };
             if !ok {
@@ -92,11 +98,27 @@ impl Engine {
         }
     }
 
-    /// Graceful stop: ask the engine to exit, give it 3 s, then it is killed
-    /// by the supervisor noticing EOF (or the process object being dropped).
+    fn stop_child(&self) {
+        let _ = self.send_and_wait("shutdown", None, Duration::from_secs(38));
+        for _ in 0..40 {
+            if self.job.lock().unwrap().is_none() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        self.job.lock().unwrap().take();
+    }
+
     pub fn shutdown(&self) {
-        self.quitting.store(true, Ordering::SeqCst);
-        let _ = self.send_and_wait("shutdown", None, Duration::from_secs(3));
+        if !self.quitting.swap(true, Ordering::SeqCst) {
+            self.stop_child();
+        }
+    }
+
+    pub fn restart(&self) {
+        if !self.restarting.swap(true, Ordering::SeqCst) {
+            self.stop_child();
+        }
     }
 
     fn fail_pending(&self) {
@@ -109,6 +131,7 @@ impl Engine {
 /// the dev loop); release builds run the bundled exe from the resource dir.
 /// EZSTT_ENGINE_CMD (a JSON array of argv strings) overrides both.
 fn engine_command(app: &AppHandle) -> Result<Vec<String>, String> {
+    #[cfg(debug_assertions)]
     if let Ok(raw) = std::env::var("EZSTT_ENGINE_CMD") {
         let argv: Vec<String> = serde_json::from_str(&raw)
             .map_err(|e| format!("EZSTT_ENGINE_CMD is not a JSON array: {e}"))?;
@@ -122,7 +145,9 @@ fn engine_command(app: &AppHandle) -> Result<Vec<String>, String> {
             .expect("src-tauri has a parent")
             .to_path_buf();
         Ok(vec![
-            repo.join("engine/.venv/Scripts/python.exe").to_string_lossy().into(),
+            repo.join("engine/.venv/Scripts/python.exe")
+                .to_string_lossy()
+                .into(),
             repo.join("engine/main.py").to_string_lossy().into(),
             "--serve".into(),
         ])
@@ -148,7 +173,9 @@ const LOG_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 /// per engine spawn, when no stderr pump holds the previous handle.
 fn open_engine_log() -> Option<fs::File> {
     let path = log_path()?;
-    let oversized = fs::metadata(&path).map(|m| m.len() > LOG_ROTATE_BYTES).unwrap_or(false);
+    let oversized = fs::metadata(&path)
+        .map(|m| m.len() > LOG_ROTATE_BYTES)
+        .unwrap_or(false);
     if oversized {
         let rotated = path.with_extension("log.1");
         let _ = fs::remove_file(&rotated); // rename fails on an existing target
@@ -156,7 +183,11 @@ fn open_engine_log() -> Option<fs::File> {
             crate::applog::log(&format!("engine.log rotation failed: {e}"));
         }
     }
-    fs::OpenOptions::new().create(true).append(true).open(path).ok()
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .ok()
 }
 
 /// Every state transition, whichever thread noticed it: tray icon + overlay
@@ -172,8 +203,10 @@ fn on_state(app: &AppHandle, state: &str) {
 
 fn emit_state(app: &AppHandle, state: &str, detail: &str) {
     on_state(app, state);
-    let _ = app.emit("engine-event",
-                     json!({"event": "state", "state": state, "detail": detail}));
+    let _ = app.emit(
+        "engine-event",
+        json!({"event": "state", "state": state, "detail": detail}),
+    );
 }
 
 /// Runs the spawn/read/restart loop on its own thread for the process lifetime.
@@ -181,6 +214,9 @@ pub fn spawn_supervisor(app: AppHandle, engine: Arc<Engine>) {
     std::thread::spawn(move || {
         let mut restarts: Vec<Instant> = Vec::new();
         loop {
+            if engine.quitting.load(Ordering::SeqCst) {
+                return;
+            }
             match run_once(&app, &engine) {
                 Ok(()) => {}
                 Err(e) => {
@@ -188,9 +224,15 @@ pub fn spawn_supervisor(app: AppHandle, engine: Arc<Engine>) {
                     emit_state(&app, "ERROR", &format!("engine failed to start: {e}"));
                 }
             }
+            engine.job.lock().unwrap().take();
             engine.fail_pending();
             if engine.quitting.load(Ordering::SeqCst) {
                 return;
+            }
+            if engine.restarting.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(150));
+                engine.restarting.store(false, Ordering::SeqCst);
+                continue;
             }
             let now = Instant::now();
             restarts.retain(|t| now.duration_since(*t) < Duration::from_secs(60));
@@ -220,6 +262,12 @@ fn run_once(app: &AppHandle, engine: &Arc<Engine>) -> Result<(), String> {
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW);
     let mut child: Child = cmd.spawn().map_err(|e| format!("{}: {e}", argv[0]))?;
+    let job = crate::job::contain(&child).map_err(|e| {
+        let _ = child.kill();
+        let _ = child.wait();
+        e.to_string()
+    })?;
+    *engine.job.lock().unwrap() = Some(job);
     crate::applog::log(&format!("engine spawned (pid {})", child.id()));
 
     let stdout = child.stdout.take().expect("stdout piped");
@@ -240,7 +288,7 @@ fn run_once(app: &AppHandle, engine: &Arc<Engine>) -> Result<(), String> {
 
     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
         let Ok(msg) = serde_json::from_str::<Value>(&line) else {
-            eprintln!("engine emitted non-JSON on stdout: {line}");
+            eprintln!("invalid engine event");
             continue;
         };
         if let Some(id) = msg.get("id").and_then(Value::as_u64) {
@@ -250,7 +298,10 @@ fn run_once(app: &AppHandle, engine: &Arc<Engine>) -> Result<(), String> {
             continue;
         }
         match msg.get("event").and_then(Value::as_str) {
+            Some("capture") => crate::tray::capture(app, msg["active"].as_bool().unwrap_or(false)),
+            Some("pause") => crate::tray::set_paused(app, msg["paused"].as_bool().unwrap_or(false)),
             Some("hello") => {
+                crate::tray::set_paused(app, false);
                 let v = msg.get("version").and_then(Value::as_str).unwrap_or("?");
                 if v != app.package_info().version.to_string() {
                     crate::applog::log(&format!(
@@ -260,9 +311,13 @@ fn run_once(app: &AppHandle, engine: &Arc<Engine>) -> Result<(), String> {
                 }
             }
             Some("config") => {
-                let state = msg.get("state").and_then(Value::as_str).unwrap_or("LOADING");
+                let state = msg
+                    .get("state")
+                    .and_then(Value::as_str)
+                    .unwrap_or("LOADING");
                 crate::tray::update(app, state);
                 let cfg = msg.get("config");
+                crate::tray::configure(app, msg["locale"] == "ru");
                 let placement = cfg
                     .and_then(|c| c.get("overlay_placement"))
                     .and_then(Value::as_str)
@@ -301,6 +356,7 @@ fn run_once(app: &AppHandle, engine: &Arc<Engine>) -> Result<(), String> {
 
     // EOF: engine exited (and any recording with it)
     crate::tray::set_recording(app, false);
+    crate::tray::capture(app, false);
     *engine.stdin.lock().unwrap() = None;
     let _ = child.wait();
     Ok(())
@@ -313,9 +369,10 @@ fn crash_dialog(app: &AppHandle) {
         .unwrap_or_else(|| "engine.log".into());
     app.dialog()
         .message(format!(
-            "The dictation engine crashed repeatedly and was not restarted.\n\nLog: {log}"
+            "{}\n{log}",
+            crate::tray::tr("Engine stopped repeatedly. Check the logs.")
         ))
-        .title("EZSTT engine stopped")
+        .title("Rechnik")
         .kind(MessageDialogKind::Error)
         .buttons(MessageDialogButtons::Ok)
         .show(|_| {});

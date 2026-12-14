@@ -205,13 +205,22 @@ class Server:
                 if cmd == "shutdown":
                     break
         self._shutdown.set()
-        self.stream.stop()  # no-op unless stdin closed mid-recording
-        self._stop_forwarder()
-        self.stream.hub.close()
-        if self.app is not None:
-            self.app.shutdown()
+        try:
+            self._stop_forwarder()
+            self.stream.stop()
+        finally:
+            self.stream.hub.close()
+            if self.app is not None:
+                self.app.shutdown()
 
     # -- config ------------------------------------------------------------------
+
+    def _cmd_toggle_pause(self, params):
+        if not self.app:
+            raise ProtocolError("loading", "LOADING")
+        self.app.pause(not self.app.paused)
+        self._send({"event": "pause", "paused": self.app.paused})
+        return {"paused": self.app.paused}
 
     def _cmd_ping(self, params):
         return {}
@@ -220,12 +229,18 @@ class Server:
         # finish a running recording (one flush chunk) BEFORE answering: the
         # shell only waits a few seconds for this response, and the transcript
         # files must be complete when the process goes away
+        self._stop_forwarder()
         self.stream.stop()
         return {}
 
     def _config_payload(self):
         cfg = self.cfg
+        language = cfg.ui_language
+        if language == "auto":
+            import ctypes
+            language = "ru" if sys.platform == "win32" and ctypes.windll.kernel32.GetUserDefaultUILanguage() & 1023 == 25 else "en"
         return {
+            "locale": language,
             "config": {**{k: v for k, v in raw_dict(cfg).items() if k != "forward_token"},
                        "token_saved": bool(cfg.forward_token)},
             "resolved": {
