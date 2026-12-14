@@ -128,8 +128,14 @@ class App:
         with self._lock:
             if self._capturing:
                 return
+            if self._stop.is_set():
+                return
+            try:
+                self.source.start()
+            except Exception as exc:
+                self._emit("ERROR", f"microphone: {exc}")
+                return
             self._capturing = True
-            self.source.start()
             if self.cfg.max_duration_s > 0:  # 0 = unlimited, no watchdog
                 self._watchdog = threading.Timer(self.cfg.max_duration_s, self._force_stop)
                 self._watchdog.daemon = True
@@ -137,7 +143,7 @@ class App:
         self._emit("LISTENING",
                    "release to transcribe" if self.cfg.mode == "hold" else "press again to stop")
 
-    def _on_deactivate(self):
+    def _on_deactivate(self, cancel=False):
         """Runs inside the low-level keyboard hook (pynput fires callbacks on
         the hook thread), where Windows silently removes the hook if we stall
         past LowLevelHooksTimeout - so only the atomic buffer handoff happens
@@ -150,7 +156,14 @@ class App:
             if self._watchdog is not None:
                 self._watchdog.cancel()
                 self._watchdog = None
-            samples = self.source.stop()
+            try:
+                samples = self.source.stop()
+            except Exception as exc:
+                self._emit("ERROR", f"microphone: {exc}")
+                return
+        if cancel:
+            self._emit("IDLE")
+            return
         self._queue.put((samples, time.perf_counter()))
 
     def _idle_after_result(self, detail=""):
@@ -198,6 +211,8 @@ class App:
                 self._emit("NOSPEECH", "(no speech detected)")
                 self._idle_after_result()
                 continue
+            if self._stop.is_set():
+                return
             inject.inject_text(
                 text,
                 method=self.cfg.injection_method,
@@ -241,9 +256,12 @@ class App:
 
     def shutdown(self):
         self._stop.set()
-        self.hotkey.stop()
-        self._queue.put(None)
-        self.source.close()
+        try:
+            self.hotkey.stop()
+        finally:
+            self._on_deactivate(cancel=True)
+            self.source.close()
+            self._queue.put(None)
 
     def run_console(self):
         self.start()

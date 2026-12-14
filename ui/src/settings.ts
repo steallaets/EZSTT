@@ -501,7 +501,7 @@ function syncControls() {
   setSeg("device", String(cfg.device ?? "NPU"));
   $<HTMLInputElement>("overlay").checked = cfg.overlay !== false;
   setPlacement(String(cfg.overlay_placement ?? "bottom"));
-  $<HTMLInputElement>("keep_mic_open").checked = cfg.keep_mic_open !== false;
+  $<HTMLInputElement>("keep_mic_open").checked = cfg.keep_mic_open === true;
   $<HTMLInputElement>("restore_clipboard").checked = cfg.restore_clipboard !== false;
   for (const [key, set] of Object.entries(sliderSetters)) {
     if (document.activeElement?.id !== key) {
@@ -902,7 +902,7 @@ function setPreview(on: boolean) {
 }
 
 document.addEventListener("visibilitychange", () => {
-  setPreview(!document.hidden);
+  if (document.hidden) setPreview(false);
 });
 
 onEngineEvent((e) => {
@@ -932,7 +932,7 @@ void (async () => {
   // engine-independent bits first: level preview + the autostart toggles (a
   // registry read + a task query) must not wait behind the slower device
   // probes below
-  setPreview(!document.hidden);
+  if (document.hidden) setPreview(false);
   invoke<{ enabled: boolean; admin: boolean }>("autostart_get").then(
     (s) => { autostartState = s; renderAutostart(); },
     () => { /* leave both off */ });

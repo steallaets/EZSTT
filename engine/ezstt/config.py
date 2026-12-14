@@ -29,7 +29,7 @@ DEFAULTS = {
     "min_speech_s": 0.2,             # recordings with less voiced audio are dropped
                                      # (never feed silence to Whisper - it hallucinates "Thank you.")
     "sample_rate": 16000,
-    "keep_mic_open": True,           # keep the input stream open so no speech is clipped
+    "keep_mic_open": False,           # keep the input stream open so no speech is clipped
     "overlay": True,                 # show the on-screen status pill
     "overlay_opacity": 0.6,          # 0.3 .. 1.0 (pill placement only; the island is solid)
     "overlay_placement": "bottom",   # "bottom" pill, or "island": a wing of a YASB

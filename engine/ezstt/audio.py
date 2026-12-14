@@ -1,5 +1,6 @@
 """Microphone capture: 16 kHz mono float32, buffered only while active."""
 
+from functools import wraps
 import threading
 import time
 import wave
@@ -11,6 +12,14 @@ _STALL_REOPEN_S = 1.0   # no callback for this long = the stream is dead
 _REOPEN_RETRY_S = 5.0   # failed-reopen backoff (device unplugged, ...)
 _REOPEN_LOG_EVERY_S = 600.0  # identical reopen failures: one recap line per 10 min
 _WATCHDOG_TICK_S = 1.0
+
+
+def serialized(fn):
+    @wraps(fn)
+    def call(self, *args, **kwargs):
+        with self._io:
+            return fn(self, *args, **kwargs)
+    return call
 
 
 class MicSource:
@@ -33,7 +42,9 @@ class MicSource:
     logs any shortfall it couldn't cover.
     """
 
-    def __init__(self, sample_rate=16000, device=None, keep_open=True):
+    def __init__(self, sample_rate=16000, device=None, keep_open=False):
+        self._io = threading.RLock()
+        self.error = None
         self.sample_rate = sample_rate
         self.device = resolve_input_device(device)
         self.keep_open = keep_open
@@ -55,6 +66,7 @@ class MicSource:
                 self._stream = self._open_stream()
             except Exception as e:
                 # not fatal: the watchdog keeps retrying (device busy, ...)
+                self.error = str(e)
                 print(f"[audio] open failed: {e}; retrying in the background")
                 self._last_frame = time.monotonic()  # arm the retry backoff
         threading.Thread(target=self._watchdog, daemon=True).start()
@@ -65,6 +77,8 @@ class MicSource:
                    keep_open=cfg.keep_mic_open)
 
     def _open_stream(self):
+        if self._closed.is_set():
+            raise RuntimeError("Microphone closed")
         stream = sd.InputStream(
             samplerate=self.sample_rate,
             channels=1,
@@ -73,7 +87,12 @@ class MicSource:
             callback=self._callback,
             extra_settings=_wasapi_extra(self.device),
         )
-        stream.start()
+        try:
+            stream.start()
+        except Exception:
+            stream.close()
+            raise
+        self.error = None
         self._last_frame = time.monotonic()  # fresh grace period for callbacks
         return stream
 
@@ -97,20 +116,23 @@ class MicSource:
         """Whether something needs the stream open right now."""
         return bool(self.keep_open or self._capturing or self.monitor or self._taps)
 
+    @serialized
     def set_monitor(self, on: bool):
         """Level metering while not capturing; opens the stream if needed."""
-        self.monitor = on
         if on and self._stream is None:
             self._stream = self._open_stream()
-        elif not on and not self._wanted():
+        self.monitor = on
+        if not on and not self._wanted():
             self._close_stream()
 
+    @serialized
     def add_tap(self, fn):
         """Feed every block (float32 mono, callback-sized) to fn from now on."""
         self._taps = (*self._taps, fn)
         if self._stream is None:
             self._stream = self._open_stream()
 
+    @serialized
     def remove_tap(self, fn):
         self._taps = tuple(t for t in self._taps if t is not fn)
         if not self._wanted():
@@ -118,9 +140,11 @@ class MicSource:
 
     def _close_stream(self):
         if self._stream is not None:
-            self._stream.stop()
-            self._stream.close()
-            self._stream = None
+            stream, self._stream = self._stream, None
+            try:
+                stream.stop()
+            finally:
+                stream.close()
 
     def _watchdog(self):
         # sole caller of _ensure_alive: single writer for stream swaps, and
@@ -131,10 +155,13 @@ class MicSource:
             except Exception as e:
                 print(f"[audio] watchdog: {e}")
 
+    @serialized
     def _ensure_alive(self):
         """Reopen the stream if it stopped delivering callbacks (device sleep,
         Bluetooth profile switch, driver reset). Costs one property read when
         healthy."""
+        if self._closed.is_set() or not self._wanted():
+            return
         stream = self._stream
         if stream is not None:
             if stream.active and time.monotonic() - self._last_frame < _STALL_REOPEN_S:
@@ -154,6 +181,7 @@ class MicSource:
         try:
             self._stream = self._open_stream()  # stamps _last_frame
         except Exception as e:
+            self.error = str(e)
             self._log_reopen_failure(str(e))
             self._last_frame = time.monotonic()  # backoff until the next retry
             return
@@ -176,6 +204,7 @@ class MicSource:
         self._reopen_err = err
         self._reopen_logged_at = now
 
+    @serialized
     def start(self):
         if self._stream is None:
             self._stream = self._open_stream()
@@ -184,6 +213,7 @@ class MicSource:
             self._capturing = True
             self._capture_t0 = time.monotonic()
 
+    @serialized
     def stop(self) -> np.ndarray:
         with self._lock:
             self._capturing = False
@@ -200,12 +230,15 @@ class MicSource:
                   f"the input stream stalled mid-recording")
         return samples
 
+    @serialized
     def close(self):
         self._closed.set()
-        if self._stream is not None:
-            self._stream.stop()
-            self._stream.close()
-            self._stream = None
+        self._taps = ()
+        self.monitor = False
+        with self._lock:
+            self._capturing = False
+            self._chunks.clear()
+        self._close_stream()
 
 
 class WavSource:
