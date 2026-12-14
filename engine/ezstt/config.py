@@ -11,7 +11,10 @@ import json
 from urllib.parse import urlsplit
 from pathlib import Path
 
-from ezstt import paths
+import os
+import tempfile
+import threading
+from ezstt import paths, vault
 from ezstt.transcriber import is_model_dir
 
 DEFAULTS = {
@@ -139,6 +142,7 @@ class Config:
     `raw_cache_dir`)."""
 
     def __init__(self, data: dict, path: Path):
+        self.extra = {}
         self.path = Path(path).resolve()  # where saves go; may differ via --config
         self.base_dir = self.path.parent
         for key in DEFAULTS:
@@ -176,30 +180,92 @@ def raw_dict(cfg: Config) -> dict:
             for key in DEFAULTS}
 
 
+_write_lock = threading.RLock()
+
+
+def _atomic(target, data):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
+        name = Path(tmp.name)
+        try:
+            tmp.write(data)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        except BaseException:
+            tmp.close()
+            name.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(name, target)
+    finally:
+        name.unlink(missing_ok=True)
+
+
+def _encode(data):
+    return (json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode()
+
+
+def _read(path):
+    obj = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(obj, dict):
+        raise ValueError("Invalid configuration")
+    return obj
+
+
 def load_config(path) -> Config:
     path = Path(path)
-    data = dict(DEFAULTS)
+    user = {}
     if path.exists():
-        with open(path, encoding="utf-8") as f:
-            user = json.load(f)
-        user = {_LEGACY_ALIASES.get(k, k): v for k, v in user.items()}
-        unknown = sorted(set(user) - set(DEFAULTS))
-        if unknown:
-            print(f"[config] warning: ignoring unknown keys in {path.name}: {', '.join(unknown)}")
-        for key, value in user.items():
-            if key in DEFAULTS:
-                try:
-                    data[key] = validate_value(key, value)
-                except ValueError as e:
-                    print(f"[config] warning: {e}; using default {DEFAULTS[key]!r}")
-    else:
-        print(f"[config] {path} not found, using built-in defaults")
-    return Config(data, path)
+        try:
+            user = _read(path)
+        except (ValueError, UnicodeError):
+            backup = path.with_suffix(".bak")
+            # A damaged file can still contain credentials.
+            import base64
+            sealed = vault.seal(base64.b64encode(path.read_bytes()).decode())
+            _atomic(path.with_suffix(".damaged.dpapi"), sealed.encode())
+            if backup.exists():
+                user = _read(backup)
+            _atomic(path, _encode(user))
+    legacy = user.get("forward_token")
+    if legacy:
+        if not isinstance(legacy, str):
+            raise ValueError("Invalid legacy credential")
+        user["token_dpapi"] = vault.seal(legacy)
+        user.pop("forward_token")
+        backup = path.with_suffix(".migration.bak")
+        _atomic(backup, _encode(user))
+        if vault.unseal(_read(backup)["token_dpapi"]) != legacy:
+            raise OSError("Credential migration failed")
+        _atomic(path, _encode(user))
+    user = {_LEGACY_ALIASES.get(k, k): v for k, v in user.items()}
+    data = dict(DEFAULTS)
+    for key in user.keys() & DEFAULTS.keys():
+        try:
+            data[key] = validate_value(key, user[key])
+        except (ValueError, TypeError, OverflowError):
+            print(f"[config] invalid {key}, using default")
+    if user.get("token_dpapi"):
+        data["forward_token"] = vault.unseal(user["token_dpapi"])
+    if data["offline_only"]:
+        data["forward_enabled"] = False
+    cfg = Config(data, path)
+    cfg.extra = {k: v for k, v in user.items() if k not in DEFAULTS and k != "token_dpapi"}
+    return cfg
 
 
 def save_config(cfg: Config, path=None) -> None:
     target = Path(path or cfg.path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with open(target, "w", encoding="utf-8") as f:
-        json.dump(raw_dict(cfg), f, indent=2)
-        f.write("\n")
+    with _write_lock:
+        data = {**cfg.extra, **raw_dict(cfg)}
+        token = data.pop("forward_token")
+        if token:
+            data["token_dpapi"] = vault.seal(token)
+        encoded = _encode(data)
+        if target.exists():
+            previous = _read(target)
+            if "forward_token" not in previous:
+                _atomic(target.with_suffix(".bak"), _encode(previous))
+        _atomic(target, encoded)
+        if not target.with_suffix(".bak").exists():
+            _atomic(target.with_suffix(".bak"), encoded)

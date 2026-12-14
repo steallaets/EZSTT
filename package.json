@@ -2,7 +2,10 @@
   "name": "ezstt",
   "private": true,
   "version": "1.2.0",
-  "author": { "name": "Aurick", "url": "https://github.com/aurickk" },
+  "author": {
+    "name": "Aurick",
+    "url": "https://github.com/aurickk"
+  },
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -16,6 +19,6 @@
   "devDependencies": {
     "@tauri-apps/cli": "^2",
     "typescript": "^5",
-    "vite": "^6"
+    "vite": "^6.4.6"
   }
 }

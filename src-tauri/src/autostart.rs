@@ -11,7 +11,7 @@ use tauri_plugin_autostart::ManagerExt;
 
 use crate::engine::CREATE_NO_WINDOW;
 
-const TASK_NAME: &str = "EZSTT";
+const TASK_NAME: &str = "Rechnik";
 
 #[derive(serde::Serialize)]
 pub struct AutostartState {

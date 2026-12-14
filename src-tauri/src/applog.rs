@@ -32,7 +32,7 @@ extern "system" {
 pub fn logs_dir() -> Option<PathBuf> {
     let dir = match std::env::var_os("EZSTT_DIR") {
         Some(d) => PathBuf::from(d).join("logs"),
-        None => PathBuf::from(std::env::var_os("APPDATA")?).join("EZSTT/logs"),
+        None => PathBuf::from(std::env::var_os("APPDATA")?).join("Rechnik/logs"),
     };
     fs::create_dir_all(&dir).ok()?;
     Some(dir)

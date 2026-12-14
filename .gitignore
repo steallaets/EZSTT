@@ -21,3 +21,4 @@ src-tauri/binaries/
 src-tauri/gen/
 node_modules/
 ui/dist/
+/.rechnik/

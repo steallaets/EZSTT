@@ -26,8 +26,8 @@ def app_dir() -> Path:
     if env:
         return Path(env)
     if IS_FROZEN:
-        return Path(os.environ["APPDATA"]) / "EZSTT"
-    return _REPO_ROOT
+        return Path(os.environ["APPDATA"]) / "Rechnik"
+    return _REPO_ROOT / ".rechnik"
 
 
 def config_path() -> Path:

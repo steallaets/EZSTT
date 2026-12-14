@@ -160,7 +160,7 @@ class Server:
             try:
                 req = json.loads(line)
             except ValueError:
-                print(f"[server] dropping unparseable request line: {line[:200]}")
+                print(f"[server] dropping unparseable request line")
                 continue
             rid = req.get("id")
             cmd = req.get("cmd")
@@ -175,7 +175,7 @@ class Server:
                 self._send({"id": rid, "ok": False,
                             "error": {"code": e.code, "message": str(e)}})
             except Exception as e:
-                print(f"[server] {cmd} failed: {e!r}")
+                print(f"[server] command failed: {type(e).__name__}")
                 self._send({"id": rid, "ok": False,
                             "error": {"code": "internal", "message": str(e)}})
             else:
@@ -204,7 +204,8 @@ class Server:
     def _config_payload(self):
         cfg = self.cfg
         return {
-            "config": raw_dict(cfg),
+            "config": {**{k: v for k, v in raw_dict(cfg).items() if k != "forward_token"},
+                       "token_saved": bool(cfg.forward_token)},
             "resolved": {
                 "model_dir": cfg.model_dir,
                 "model_installed": is_model_dir(cfg.model_dir),
@@ -251,8 +252,10 @@ class Server:
             setattr(cfg, key, value)  # model/cache_dir re-resolve on assignment
         try:
             save_config(cfg)
-        except OSError as e:
-            raise ProtocolError("io_error", f"could not write config: {e}")
+        except Exception as e:
+            for key, value in before.items():
+                setattr(cfg, key, value)
+            raise ProtocolError("io_error", "Could not save protected settings") from e
 
         if app is not None:
             if changed & {"hotkey", "mode"}:
@@ -408,6 +411,8 @@ class Server:
     def _cmd_download_model(self, params):
         model_id = _require_id(params, "download_model")
         entry = self._manifest_entry(model_id)
+        if params.get("confirmed") is not True:
+            raise ProtocolError("confirmation", "Confirm the internet download first")
         try:
             # ModelManager._claim atomically rejects an in-flight duplicate
             self.models.start_download(entry, self.cfg.device, self.cfg.cache_dir)
