@@ -9,6 +9,7 @@ the release checklist in the README.
 """
 
 import json
+import hashlib
 import time
 import urllib.request
 from pathlib import Path
@@ -78,8 +79,15 @@ def main():
                 name = name[len(subdir) + 1:]
             entry = {"name": name, "size": item["size"]}
             lfs = item.get("lfs")
-            if lfs and lfs.get("sha256"):
-                entry["sha256"] = lfs["sha256"]
+            if lfs:
+                entry["sha256"] = lfs.get("sha256") or lfs["oid"]
+            else:
+                with urllib.request.urlopen(f"https://huggingface.co/{repo}/raw/{sha}/{item['path']}", timeout=30) as response:
+                    content = response.read()
+                git_blob = f"blob {len(content)}\0".encode() + content
+                if hashlib.sha1(git_blob).hexdigest() != item["oid"]:
+                    raise ValueError(f"Git object mismatch: {name}")
+                entry["sha256"] = hashlib.sha256(content).hexdigest()
             files.append(entry)
         total = sum(f["size"] for f in files)
         print(f"{model_id}: {repo}@{sha[:12]} - {len(files)} files, {total / 1e6:.0f} MB")

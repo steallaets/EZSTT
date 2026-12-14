@@ -16,6 +16,8 @@ from ezstt import paths
 def _setup_stdio():
     try:
         # piped stdout defaults to cp1252 on Windows and would crash on glyphs
+        sys.stdin.reconfigure(encoding="utf-8", errors="strict")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
         sys.stdout.reconfigure(line_buffering=True, encoding="utf-8", errors="replace")
     except Exception:
         pass
@@ -36,6 +38,14 @@ def main():
     parser.add_argument("--bench", type=int, default=1, metavar="N", help="with --transcribe: repeat N times")
     args = parser.parse_args()
 
+    from ezstt import network
+    network.install()
+    try:
+        from openvino_telemetry.utils.sender import TelemetrySender
+    except ImportError:
+        pass
+    else:
+        TelemetrySender.send = lambda *args, **kwargs: None  # process-local only
     _setup_stdio()
 
     proto_out = None

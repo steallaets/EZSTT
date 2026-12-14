@@ -313,6 +313,7 @@ class App:
             try:
                 t = build_transcriber(self.cfg, device=device, model_dir=model_dir)
             except Exception as e:
+                self.transcriber = None
                 self._emit("ERROR", f"model load failed: {e}")
             else:
                 self.transcriber = t

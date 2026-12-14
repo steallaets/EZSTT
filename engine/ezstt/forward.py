@@ -1,5 +1,6 @@
 """Outbound-only live segments. Never replay a previous session."""
 import json
+from .network import outbound
 import threading
 import time
 import urllib.request
@@ -69,7 +70,7 @@ class Forwarder:
                                              data=json.dumps(body).encode())
                 if self.pending() is None or body["gen"] != self.hub.gen:
                     continue
-                with opener.open(req, timeout=5) as response:
+                with outbound(), opener.open(req, timeout=5) as response:
                     ack = json.loads(response.read(65536))["ack"]
                 if type(ack) is not int or not self.acked_seq < ack <= body["seq"]:
                     raise ValueError()

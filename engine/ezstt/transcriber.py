@@ -44,6 +44,8 @@ def is_model_dir(path) -> bool:
 
 
 def create_transcriber(model_dir, device="NPU", language="en", cache_dir=None):
+    from .models import verify_model
+    verify_model(Path(model_dir))
     kind = model_type(model_dir)
     if kind == "parakeet-unified":
         # lazy import: keeps the Whisper startup path unchanged

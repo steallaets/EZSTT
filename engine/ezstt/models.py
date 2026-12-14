@@ -22,6 +22,7 @@ import urllib.request
 from pathlib import Path
 
 from ezstt import paths
+from .network import outbound
 from ezstt.transcriber import create_transcriber, is_model_dir, model_type
 
 UNVERIFIED_MARKER = ".unverified"
@@ -37,16 +38,26 @@ def load_manifest() -> dict:
     global _embedded_manifest
     if _embedded_manifest is None:  # immutable at runtime; parse once
         _embedded_manifest = json.loads(_EMBEDDED.read_text(encoding="utf-8"))
-    manifest = _embedded_manifest
-    local = paths.models_dir() / "manifest.json"
-    if local.exists():  # updateable without an app release
-        try:
-            candidate = json.loads(local.read_text(encoding="utf-8"))
-            if candidate.get("manifest_version", 0) > manifest.get("manifest_version", 0):
-                return candidate
-        except Exception as e:
-            print(f"[models] ignoring bad local manifest: {e}")
-    return manifest
+    return _embedded_manifest
+
+
+def verify_files(folder, entry):
+    for item in entry["files"]:
+        path = folder / item["name"]
+        if path.is_symlink() or not path.is_file() or path.stat().st_size != item["size"]:
+            raise ValueError(f"Missing or invalid model file: {path.name}")
+        with path.open("rb") as file:
+            if hashlib.file_digest(file, "sha256").hexdigest() != item.get("sha256"):
+                raise ValueError(f"SHA-256 mismatch: {path.name}")
+
+
+def verify_model(folder):
+    entry = next((m for m in load_manifest()["models"] if m["id"] == folder.name), None)
+    if entry:
+        verify_files(folder, entry)
+    else:
+        raise ValueError("Model has no trusted manifest")
+
 
 
 class Cancelled(Exception):
@@ -114,9 +125,9 @@ class ModelManager:
         final = paths.models_dir() / model_id
         partial = paths.models_dir() / f"{model_id}.partial"
         try:
-            self._download_all(entry, partial, cancel)
             if final.exists():
-                shutil.rmtree(final)
+                raise FileExistsError("Model already exists. Verify it or remove it manually.")
+            self._download_all(entry, partial, cancel)
             partial.rename(final)
             (final / UNVERIFIED_MARKER).touch()
             self._verify(model_id, final, device, cache_dir)
@@ -159,7 +170,7 @@ class ModelManager:
                 try:
                     self._fetch(entry, f, partial, cancel, done_before, total, throttle)
                     break
-                except Cancelled:
+                except (Cancelled, ValueError):
                     raise
                 except Exception as e:
                     print(f"[models] {f['name']} attempt {attempt + 1} failed: {e}")
@@ -179,7 +190,7 @@ class ModelManager:
         digest = hashlib.sha256()
         written = 0
         req = urllib.request.Request(url, headers=_UA)
-        with urllib.request.urlopen(req, timeout=30) as resp, open(dest, "wb") as out:
+        with outbound(), urllib.request.urlopen(req, timeout=30) as resp, open(dest, "wb") as out:
             while True:
                 if cancel.is_set():
                     raise Cancelled()
@@ -197,8 +208,8 @@ class ModelManager:
                                 "progress": round((done_before + written) / total, 4),
                                 "bytes": done_before + written, "total": total})
         want = f.get("sha256")
-        if want and digest.hexdigest() != want:
-            raise IOError(f"checksum mismatch for {f['name']}")
+        if digest.hexdigest() != want:
+            raise ValueError(f"SHA-256 mismatch for {f['name']}")
         size = int(f.get("size", 0))
         if size and written != size:
             raise IOError(f"size mismatch for {f['name']}: got {written}, want {size}")

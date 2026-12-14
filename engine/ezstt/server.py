@@ -41,6 +41,10 @@ def _require_id(params, what) -> str:
     model_id = params.get("id")
     if not model_id or not isinstance(model_id, str):
         raise ProtocolError("bad_request", f"{what} needs an 'id'")
+    if (Path(model_id).name != model_id or model_id in (".", "..")
+            or ":" in model_id or "\\" in model_id or model_id.rstrip(" .") != model_id
+            or (paths.models_dir() / model_id).resolve().parent != paths.models_dir().resolve()):
+        raise ProtocolError("bad_request", "Invalid model ID")
     return model_id
 
 
