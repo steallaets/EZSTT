@@ -1,3 +1,6 @@
+import { message, selectLanguage, t, translatePage } from "./shared/i18n";
+import { listen } from "@tauri-apps/api/event";
+translatePage();
 // Settings window: every control applies instantly (debounced 300 ms) via
 // set_config; the engine hot-applies and broadcasts a `config` event that
 // keeps all windows in sync. Hotkey applies on Enter/blur (typing a partial
@@ -56,7 +59,7 @@ function showSaved() {
 let errorTimer: number | undefined;
 
 function showError(err: EngineError | string) {
-  errorBanner.textContent = typeof err === "string" ? err : err.message;
+  errorBanner.textContent = message(typeof err === "string" ? err : err.message ?? String(err));
   errorBanner.classList.add("show");
   if (errorTimer !== undefined) clearTimeout(errorTimer);
   errorTimer = window.setTimeout(() => errorBanner.classList.remove("show"), 6000);
@@ -88,6 +91,7 @@ async function flushPatch() {
 const TAB_KEY = "ezstt.activeTab";
 
 function activateTab(name: string) {
+  if (name !== "audio" && document.querySelector("#panel-audio.active")) void stopTest();
   for (const t of document.querySelectorAll<HTMLElement>(".sidebar .tab")) {
     t.classList.toggle("active", t.dataset.tab === name);
   }
@@ -170,7 +174,9 @@ let lastLevel = 0;
 function renderThreshold() {
   const thr = Number(cfg.silence_threshold ?? DEFAULT_SILENCE_THRESHOLD);
   meterMarker.style.left = `${levelToTrack(thr) * 100}%`;
-  thresholdValue.textContent = `gate: ${thr.toFixed(4)} rms`;
+  thresholdValue.textContent = `RMS ${thr.toFixed(5)}`;
+  $<HTMLInputElement>("sensitivity").value = String(-Math.log10(Math.max(0.00001, thr)));
+  if (document.activeElement?.id !== "rms") $<HTMLInputElement>("rms").value = String(thr);
 }
 
 function renderLevel() {
@@ -239,7 +245,7 @@ function bindCommitInput(
 const applyHotkey = bindCommitInput(hotkeyInput, "hotkey",
   (raw) => (raw ? raw.toLowerCase() : null),
   (message) => {
-    hotkeyError.textContent = message;
+    hotkeyError.textContent = t("Hotkey") + " · " + translateError(message);
     hotkeyError.hidden = false;
   });
 hotkeyInput.addEventListener("input", () => {
@@ -300,7 +306,7 @@ const modelZones = new Map<string, HTMLElement>();
 function actionButton(label: string, run: () => Promise<unknown>) {
   const btn = document.createElement("button");
   btn.type = "button";
-  btn.textContent = label;
+  btn.textContent = t(label);
   btn.addEventListener("click", async (ev) => {
     ev.stopPropagation(); // buttons live inside clickable model rows
     btn.disabled = true;
@@ -343,19 +349,19 @@ const CLOSE_SVG =
 function iconButton(cls: string, label: string, svg: string, run: () => Promise<unknown>) {
   const btn = actionButton("", run);
   btn.className = cls;
-  btn.title = label;
-  btn.setAttribute("aria-label", label);
+  btn.title = t(label);
+  btn.setAttribute("aria-label", t(label));
   btn.innerHTML = svg;
   return btn;
 }
 
 const deleteButton = (id: string) =>
   iconButton("icon-danger", "Delete model", TRASH_SVG,
-    () => engineRequest("delete_model", { id }));
+    async () => { if (confirm(t("Delete this model from disk?"))) await engineRequest("delete_model", { id }); });
 
 const downloadButton = (id: string) =>
   iconButton("icon-accent", "Download model", DOWNLOAD_SVG,
-    () => engineRequest("download_model", { id }));
+    async () => { if (confirm(t("Internet required. Download this model from Hugging Face now?"))) await engineRequest("download_model", { id, confirmed: true }); });
 
 async function refreshModels() {
   let models: ModelEntry[];
@@ -382,7 +388,7 @@ async function refreshModels() {
       m.recommended ? `${m.label} ★` : m.label;
     name.querySelector(".meta")!.textContent =
       m.status === "installed" || m.status === "broken"
-        ? (m.path ?? "") : m.description;
+        ? (m.path ?? "") : t(m.description);
     main.appendChild(name);
 
     const zone = document.createElement("div");
@@ -411,7 +417,7 @@ async function refreshModels() {
       // the whole row is the switch control; the active row toggles off
       item.classList.add("selectable");
       if (m.active) item.classList.add("active");
-      item.title = m.active ? "Click to unload this model" : "Use this model";
+      item.title = t(m.active ? "Click to unload this model" : "Use this model");
       item.addEventListener("click", async () => {
         item.classList.add("busy");
         try {
@@ -429,7 +435,7 @@ async function refreshModels() {
     } else if (m.status === "broken") {
       const warn = document.createElement("span");
       warn.className = "badge broken";
-      warn.textContent = "⚠ failed verification";
+      warn.textContent = t("⚠ failed verification");
       zone.appendChild(warn);
       zone.appendChild(actionButton("Retry", () =>
         engineRequest("verify_model", { id: m.id })));
@@ -446,7 +452,7 @@ function renderProgressZone(zone: HTMLElement, id: string) {
   zone.innerHTML = "";
   const status = document.createElement("span");
   status.className = "muted dl-status";
-  status.textContent = "starting…";
+  status.textContent = t("starting…");
   const bar = document.createElement("div");
   bar.className = "progress";
   bar.appendChild(document.createElement("i"));
@@ -466,14 +472,14 @@ function onDownloadEvent(e: Record<string, unknown>) {
     const pct = Math.round(((e.progress as number) ?? 0) * 100);
     if (fill) fill.style.width = `${pct}%`;
     if (status) status.textContent =
-      `${pct}% of ${fmtSize((e.total as number) ?? null)}`;
+      `${pct}% · ${fmtSize((e.total as number) ?? null)}`;
   } else if (phase === "verifying") {
     if (zone) {
       const secs = Math.round((e.elapsed_s as number) ?? 0);
       zone.innerHTML = "";
       const status = document.createElement("span");
       status.className = "muted dl-status";
-      status.textContent = `optimizing for ${e.device ?? "NPU"} (one time)… ${secs}s`;
+      status.textContent = `${t("Optimizing")} ${e.device ?? "NPU"}… ${secs}s`;
       zone.appendChild(status);
     }
   } else if (phase === "done" || phase === "cancelled") {
@@ -513,22 +519,32 @@ function syncControls() {
   updateInjectionRows(cfg.injection_method !== "type");
   if (!meterDragging) renderThreshold();
   $<HTMLInputElement>("stream_save_audio").checked = cfg.stream_save_audio === true;
-  $<HTMLInputElement>("forward_enabled").checked = cfg.forward_enabled === true;
+  $<HTMLSelectElement>("ui_language").value = String(cfg.ui_language ?? "auto");
+  const offline = cfg.offline_only !== false;
+  $<HTMLInputElement>("offline_only").checked = offline;
+  $("privacy").textContent = t(offline ? "Offline Only" : "Network allowed");
+  $<HTMLInputElement>("forward_enabled").disabled = offline;
+  $<HTMLInputElement>("forward_enabled").checked = !offline && cfg.forward_enabled === true;
+  $<HTMLInputElement>("forward_token").placeholder = t(cfg.token_saved ? "Token saved" : "Forward token");
   for (const key of ["forward_url", "forward_token", "forward_device"] as const) {
     const input = $<HTMLInputElement>(key);
     if (document.activeElement !== input) input.value = String(cfg[key] ?? "");
   }
   for (const row of document.querySelectorAll<HTMLElement>(".forward-row")) {
-    row.classList.toggle("disabled", cfg.forward_enabled !== true);
+    row.classList.toggle("disabled", offline);
   }
 }
 
 let lastModelDir: string | undefined;
 
 function applyPayload(payload: ConfigPayload) {
+  if (selectLanguage(payload.config.ui_language)) {
+    location.reload();
+    return;
+  }
   cfg = payload.config;
   $("version").textContent = `v${payload.version}`;
-  $("about-version").textContent = `Version ${payload.version}`;
+  $("about-version").textContent = `${t("Version")} ${payload.version}`;
   if (payload.state) setState(payload.state, "");
   syncControls();
   // the model list only changes when the active model does (installs and
@@ -543,14 +559,14 @@ let prevState = "";
 
 function setState(state: string, detail: string) {
   stateChip.dataset.state = state;
-  stateChip.textContent = detail ? `${state} · ${detail}` : state;
+  stateChip.textContent = state === "ERROR" && detail ? t(state) + " · " + message(detail) : t(state);
   prevState = state;
 }
 
 /* ---- static control wiring --------------------------------------------------- */
 
-seg("mode", [["hold", "Hold"], ["toggle", "Toggle"]], (v) => save("mode", v));
-seg("injection_method", [["paste", "Paste"], ["type", "Type"]], (v) => {
+seg("mode", [["hold", t("Hold")], ["toggle", t("Toggle")]], (v) => save("mode", v));
+seg("injection_method", [["paste", t("Paste")], ["type", t("Type")]], (v) => {
   save("injection_method", v);
   updateInjectionRows(v !== "type");
 });
@@ -648,7 +664,7 @@ bindSlider("min_duration_s", (v) => `${v.toFixed(1)} s`);
 bindSlider("paste_delay_ms", (v) => `${v.toFixed(0)} ms`);
 
 const langDd = new Dropdown($("language"), (v) => save("language", v));
-langDd.setOptions(LANGUAGES.map(([value, label]) => ({ value, label })));
+langDd.setOptions(LANGUAGES.map(([value, label]) => ({ value, label: value === "auto" ? t(label) : new Intl.DisplayNames([document.documentElement.lang], {type:"language"}).of(value) ?? label })));
 
 const micDd = new Dropdown($("mic"), (v) =>
   save("input_device", v === "" ? null : v));
@@ -724,13 +740,13 @@ let streamStartedAt = 0; // ms epoch, derived from stream_status.elapsed_s
 
 function renderStream(session: StreamSession | null) {
   streamGroup.classList.toggle("live", streamLiveNow);
-  streamToggle.textContent = streamLiveNow ? "Stop" : "Start";
+  streamToggle.textContent = t(streamLiveNow ? "Stop" : "Start");
   streamToggle.disabled = false;
   if (streamLiveNow) {
-    streamState.textContent = session?.title ? `Recording: ${session.title}` : "Recording";
+    streamState.textContent = t("Recording") + (session?.title ? " · " + session.title : "");
     streamTimer.textContent = formatClock((Date.now() - streamStartedAt) / 1000);
   } else {
-    streamState.textContent = "Not recording";
+    streamState.textContent = t("Not recording");
     streamTimer.textContent = "";
   }
 }
@@ -775,9 +791,9 @@ function resetLive(text = "", tentative = "") {
 
 function summarize(session: StreamSession | undefined) {
   if (!session) return;
-  const bits = [`Saved: ${session.title || session.id}`];
+  const bits = [`${t("Saved")} · ${session.title || session.id}`];
   if (session.duration_s != null) bits.push(formatClock(session.duration_s));
-  if (session.words != null) bits.push(`${session.words.toLocaleString()} words`);
+  if (session.words != null) bits.push(`${session.words.toLocaleString()} ${t("words")}`);
   streamLast.textContent = bits.join(" · ") + (session.error ? ` · ${session.error}` : "");
 }
 
@@ -839,27 +855,19 @@ bindToggle("stream_save_audio");
 bindToggle("forward_enabled");
 bindCommitInput($<HTMLInputElement>("forward_url"), "forward_url",
   (raw) => raw.replace(/\/+$/, ""), showError);
-bindCommitInput($<HTMLInputElement>("forward_token"), "forward_token", (raw) => raw, showError);
+bindCommitInput($<HTMLInputElement>("forward_token"), "forward_token", (raw) => raw || null, showError);
 bindCommitInput($<HTMLInputElement>("forward_device"), "forward_device", (raw) => raw, showError);
 
 function renderForward(f: ForwardStatus | undefined) {
   const el = $("forward-status");
   if (!f || !f.enabled || f.state === "disabled") {
-    el.textContent = "Off.";
+    el.textContent = t("Off.");
     el.className = "";
     return;
   }
-  const where = f.url ? ` ${f.url}` : "";
-  if (f.state === "connected") {
-    el.textContent = `Connected to${where} as ${f.device}${f.acked_seq ? ` (synced ${f.acked_seq} segments)` : ""}.`;
-    el.className = "connected";
-  } else if (f.state === "error") {
-    el.textContent = `Cannot reach${where}: ${f.error ?? "error"}. Retrying.`;
-    el.className = "error";
-  } else {
-    el.textContent = `Connecting to${where}…`;
-    el.className = "";
-  }
+  el.textContent = t(f.state === "connected" ? "Connected" : f.state === "error" ?
+    "Synchronization failed" : "Ready for next session") + " · " + f.url;
+  el.className = f.state;
 }
 
 /* ---- boot -------------------------------------------------------------------- */
@@ -886,11 +894,13 @@ async function loadLists() {
     const label = (i: number) =>
       shorts.some((s, j) => j !== i && s.toLowerCase() === shorts[i].toLowerCase())
         ? mics[i].name : shorts[i];
+    const missing = typeof cfg.input_device === "string" && !mics.some(m => m.name === cfg.input_device);
     micDd.setOptions([
-      { value: "", label: "(system default)" },
+      ...(missing ? [{ value: String(cfg.input_device), label: t("Unavailable") + " · " + cfg.input_device }] : []),
+      { value: "", label: t("(system default)") },
       ...mics.map((m, i) => ({
         value: m.name,
-        label: m.default ? `${label(i)} (default)` : label(i),
+        label: m.default ? `${label(i)} · ${t("(default)")}` : label(i),
       })),
     ]);
   } catch { /* retried implicitly on next config event */ }
@@ -898,7 +908,7 @@ async function loadLists() {
 }
 
 function setPreview(on: boolean) {
-  engineRequest("mic_preview", { on }).catch(() => {});
+  if (!on) void stopTest();
 }
 
 document.addEventListener("visibilitychange", () => {
@@ -914,6 +924,7 @@ onEngineEvent((e) => {
     }
   } else if (e.event === "level") {
     if (!document.hidden) {
+      if (collect && typeof e.rms === "number") collect.push(e.rms);
       lastLevel = (e.value as number) ?? 0;
       renderLevel();
     }
@@ -932,7 +943,6 @@ void (async () => {
   // engine-independent bits first: level preview + the autostart toggles (a
   // registry read + a task query) must not wait behind the slower device
   // probes below
-  if (document.hidden) setPreview(false);
   invoke<{ enabled: boolean; admin: boolean }>("autostart_get").then(
     (s) => { autostartState = s; renderAutostart(); },
     () => { /* leave both off */ });
@@ -945,3 +955,107 @@ void (async () => {
   await loadLists();
   syncControls(); // mic/device options exist now; re-apply the selection
 })();
+
+const translateError = message;
+bindToggle("offline_only");
+$("ui_language").onchange = () => save("ui_language", $<HTMLSelectElement>("ui_language").value);
+$("clear-token").onclick = () => save("forward_token", "");
+$("refresh-mics").onclick = async () => { await loadLists(); syncControls(); };
+$("reset-mic").onclick = async () => {
+  await stopTest();
+  for (const [key, value] of Object.entries({input_device:null, silence_threshold:0.0045,
+    min_speech_s:0.2, min_duration_s:0.3, max_duration_s:0, keep_mic_open:false})) save(key, value);
+};
+function threshold(value: number) {
+  if (Number.isFinite(value) && value >= 0 && value <= 1) {
+    cfg.silence_threshold = value;
+    renderThreshold();
+    save("silence_threshold", value);
+  }
+}
+$("sensitivity").oninput = () => threshold(Number((10 ** -$<HTMLInputElement>("sensitivity").valueAsNumber).toFixed(5)));
+$("rms").onchange = () => threshold($<HTMLInputElement>("rms").valueAsNumber);
+
+let testing = false;
+let generation = 0;
+let collect: number[] | undefined;
+async function stopTest() {
+  generation++;
+  collect = undefined;
+  $("calibration").textContent = "";
+  if (testing) {
+    testing = false;
+    await engineRequest("mic_preview", {on:false}).catch(showError);
+  }
+  $("mic-test").textContent = t("Test microphone");
+  lastLevel = 0;
+  renderLevel();
+}
+async function testMic(calibrate: boolean) {
+  if (testing) return stopTest();
+  testing = true;
+  const run = ++generation;
+  $("mic-test").textContent = t("Stop test");
+  try {
+    await engineRequest("mic_preview", {on:true});
+    if (run !== generation) return;
+    if (!calibrate) {
+      window.setTimeout(() => { if (generation === run) void stopTest(); }, 15000);
+      return;
+    }
+    const measure = async (prompt: string, ms: number) => {
+      $("calibration").textContent = t(prompt);
+      const samples: number[] = [];
+      collect = samples;
+      await new Promise(resolve => window.setTimeout(resolve, ms));
+      return samples;
+    };
+    const noise = await measure("Stay quiet for 3 seconds…", 3000);
+    if (generation !== run) return;
+    const speech = await measure("Speak a phrase for 5 seconds…", 5000);
+    if (generation !== run) return;
+    await stopTest();
+    const result = await engineRequest<{threshold:number}>("calibrate", {noise, speech});
+    if (!document.hidden && generation === run + 1 &&
+        confirm(t("Apply RMS threshold") + " " + result.threshold + "?")) threshold(result.threshold);
+  } catch (e) {
+    if (generation === run) await stopTest();
+    showError(e as EngineError);
+  }
+}
+$("mic-test").onclick = () => void testMic(false);
+$("calibrate").onclick = () => void testMic(true);
+$("status-test").onclick = () => { activateTab("audio"); void testMic(false); };
+$("restart").onclick = () => invoke("restart_engine").catch(showError);
+document.querySelectorAll<HTMLElement>("[data-folder]").forEach(btn => {
+  btn.onclick = () => invoke("open_folder", {kind:btn.dataset.folder}).catch(showError);
+});
+void listen<string>("settings-tab", event => activateTab(event.payload));
+const fields: Record<string,string> = {
+  version:"Version", model:"Model", device:"Processor", state:"Engine", mic:"Microphone",
+  active:"Capture", duration:"Duration (s)", inference:"Inference (s)", latency:"Latency (s)",
+  loading:"Loading", offline:"Offline Only", error:"Last error"
+};
+async function diagnostics() {
+  if (document.hidden) return;
+  try {
+    const data = await engineRequest<Record<string,unknown>>("diagnostics");
+    $("capture").textContent = t(data.active ? "Mic active" : "Mic closed");
+    $("mic-info").textContent = String(data.mic ?? t("Unavailable"));
+    const rows = Object.entries(fields).map(([key, label]) => {
+      const row = document.createElement("div");
+      row.className = "row";
+      const keyEl = document.createElement("label");
+      keyEl.textContent = t(label);
+      const value = document.createElement("span");
+      const v = data[key];
+      value.textContent = typeof v === "boolean" ? t(v ? "Yes" : "No") :
+        key === "error" ? message(String(v ?? "—")) : t(String(v ?? "—"));
+      row.append(keyEl, value);
+      return row;
+    });
+    $("diagnostics").replaceChildren(...rows);
+  } catch { $("capture").textContent = "—"; }
+}
+setInterval(diagnostics, 1000);
+void diagnostics();

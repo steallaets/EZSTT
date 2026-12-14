@@ -1,3 +1,4 @@
+import { selectLanguage } from "./shared/i18n";
 // The overlay window: mounts the shared status pill and feeds it engine
 // events. Show/hide is CSS opacity only; the OS window never moves.
 
@@ -34,6 +35,7 @@ const pill = mountPill(stage);
 
 function applyConfig(payload: ConfigPayload) {
   const cfg = payload.config ?? {};
+  selectLanguage(cfg.ui_language);
   pill.setEnabled(cfg.overlay !== false);
   if (typeof cfg.silence_threshold === "number") pill.setThreshold(cfg.silence_threshold);
   const opacity =

@@ -24,6 +24,7 @@ DEFAULTS = {
     "device": "NPU",                 # "NPU" or "CPU" (GPU is not supported)
     "input_device": None,            # null = default mic; int index or name substring
     "language": "en",                # ISO code like "en", or "auto"
+    "ui_language": "auto",
     "injection_method": "paste",     # "paste" (clipboard + Ctrl+V) or "type" (keystrokes)
     "restore_clipboard": True,
     "paste_delay_ms": 250,
@@ -52,6 +53,7 @@ DEFAULTS = {
 _LEGACY_ALIASES = {"model_dir": "model"}  # pre-1.0 config files
 
 CHOICES = {
+    "ui_language": ("auto", "en", "ru"),
     "mode": ("hold", "toggle"),
     "injection_method": ("paste", "type"),
     "device": ("NPU", "CPU"),

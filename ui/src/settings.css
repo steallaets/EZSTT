@@ -1241,3 +1241,17 @@ button.danger:hover {
 }
 #forward-status.connected { color: var(--success); }
 #forward-status.error { color: var(--error-text); }
+
+.actions { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0; }
+.actions button, #ui_language {
+  background:var(--control-bg); color:var(--text); padding:6px 11px;
+  border:1px solid var(--border); border-radius:7px; font:inherit;
+}
+.actions button:hover { background:var(--hover-bg); }
+#ui_language option { background:var(--raised); }
+#privacy, #calibration { color:var(--accent); }
+#capture { color:var(--listening); }
+#rms { width:104px; }
+#diagnostics span, #mic-info { overflow-wrap:anywhere; user-select:text; }
+#diagnostics .row { justify-content:space-between; gap:18px; }
+.sidebar { overflow-y:auto; }
