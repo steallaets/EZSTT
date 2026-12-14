@@ -209,6 +209,7 @@ class _Session:
         self.source = source
         self.queue = queue.Queue(maxsize=QUEUE_BLOCKS)
         self.t0 = time.monotonic()
+        self.stopping = threading.Event()
         self.received = 0   # samples handed to the tap
         self.filled = 0     # zeros inserted for stalls
         self.dropped = 0
@@ -265,36 +266,32 @@ class StreamController:
                 raise StreamError("io_error", f"could not create the transcript: {e}")
             s = _Session(meta, self._make_streamer(transcriber, app.infer_lock),
                          writer, transcriber, source)
+            s.tap = lambda block: self._tap(s, block)
+            try:
+                source.add_tap(s.tap)
+            except Exception as exc:
+                writer.close({"ended_at": meta["started_at"], "duration_s": 0, "words": 0})
+                raise StreamError("mic_error", str(exc)) from exc
             self._s = s
             self.hub.start(meta)
             self._worker = threading.Thread(target=self._run, args=(s, app),
                                             name="stream-worker", daemon=True)
+            self._send({"event": "stream", "kind": "started", "session": meta})
             self._worker.start()
-            source.add_tap(self._tap)
-        self._send({"event": "stream", "kind": "started", "session": meta})
         return meta
 
     def stop(self) -> dict | None:
-        """Stop the session and return its final record (None if idle)."""
         with self._lock:
             worker, s = self._worker, self._s
             if worker is None:
                 return None
-        s.source.remove_tap(self._tap)
-        s.queue.put(None)
+            if not s.stopping.is_set():
+                s.stopping.set()
+                s.source.remove_tap(s.tap)
         worker.join(timeout=30)
+        if worker.is_alive():
+            raise StreamError("timeout", "Recording is still finalizing")
         return self.hub.snapshot().get("session")
-
-    def retarget(self, source):
-        """The mic was swapped: move the tap without ending the session."""
-        with self._lock:
-            s = self._s
-            if s is None:
-                return
-            old, s.source = s.source, source
-        old.remove_tap(self._tap)
-        if hasattr(source, "add_tap"):
-            source.add_tap(self._tap)
 
     # -- internals --------------------------------------------------------------
 
@@ -305,9 +302,8 @@ class StreamController:
         return SegmentStreamer(transcriber, infer_lock, self.cfg.silence_threshold,
                                self.cfg.min_speech_s, self._commit, self._tentative)
 
-    def _tap(self, block):
-        s = self._s
-        if s is None:
+    def _tap(self, s, block):
+        if s.stopping.is_set():
             return
         try:
             s.queue.put_nowait(block)
@@ -333,7 +329,12 @@ class StreamController:
         error = None
         try:
             while True:
-                blocks = [s.queue.get()]
+                try:
+                    blocks = [s.queue.get(timeout=0.1)]
+                except queue.Empty:
+                    if s.stopping.is_set():
+                        break
+                    continue
                 while True:  # drain a burst into one pass
                     try:
                         blocks.append(s.queue.get_nowait())
@@ -356,7 +357,11 @@ class StreamController:
             traceback.print_exc()
             error = f"recording failed: {e}"
         finally:
-            self._finish(s, error)
+            try:
+                self._finish(s, error)
+            finally:
+                with self._lock:
+                    self._s = self._worker = None
 
     @staticmethod
     def _fill_gap(s: _Session):
@@ -373,9 +378,12 @@ class StreamController:
 
     def _finish(self, s: _Session, error):
         with self._lock:
-            self._worker = None
-            self._s = None
-        s.source.remove_tap(self._tap)  # idempotent; covers the error path
+            if not s.stopping.is_set():
+                s.stopping.set()
+                try:
+                    s.source.remove_tap(s.tap)
+                except Exception as exc:
+                    error = str(exc)
         end = {"ended_at": datetime.now().isoformat(timespec="seconds"),
                "duration_s": round(time.monotonic() - s.t0, 1),
                "words": len(self.hub.text().split())}

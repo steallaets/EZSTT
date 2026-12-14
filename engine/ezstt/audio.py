@@ -128,13 +128,13 @@ class MicSource:
     @serialized
     def add_tap(self, fn):
         """Feed every block (float32 mono, callback-sized) to fn from now on."""
-        self._taps = (*self._taps, fn)
         if self._stream is None:
             self._stream = self._open_stream()
+        self._taps = (*self._taps, fn)
 
     @serialized
     def remove_tap(self, fn):
-        self._taps = tuple(t for t in self._taps if t is not fn)
+        self._taps = tuple(t for t in self._taps if t != fn)
         if not self._wanted():
             self._close_stream()
 
@@ -277,7 +277,7 @@ class WavSource:
             thread.start()
 
     def remove_tap(self, fn):
-        self._taps = tuple(t for t in self._taps if t is not fn)
+        self._taps = tuple(t for t in self._taps if t != fn)
         if not self._taps:
             self._stop_replay()
 

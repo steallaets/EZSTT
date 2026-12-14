@@ -235,6 +235,10 @@ class Server:
         patch = self._validate_patch(params)
         cfg, app = self.cfg, self.app
 
+        if app and (app.is_capturing or self.stream.live) and set(patch) & {
+            "input_device", "keep_mic_open", "model", "device", "hotkey", "mode"
+        }:
+            raise ProtocolError("busy", "Stop recording first")
         before = raw_dict(cfg)
         changed = {key for key, value in patch.items() if value != before[key]}
         for key, value in patch.items():
@@ -291,7 +295,6 @@ class Server:
             raise ProtocolError("mic_error", str(e))
         new.set_monitor(self._preview)
         app.source = new
-        self.stream.retarget(new)  # a running recording follows the mic
         old.close()
 
     def _cmd_list_mics(self, params):
