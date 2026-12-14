@@ -16,19 +16,20 @@ text is simply "".join(seg["text"]).
 
 import json
 import re
+import secrets
 import time
 import wave
 from pathlib import Path
 
 import numpy as np
 
-SESSION_ID_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$")
+SESSION_ID_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:-[a-f0-9]{8})?$")
 PARAGRAPH_GAP_S = 1.5      # silence between segments that starts a new paragraph
 PARAGRAPH_MAX_S = 120.0    # ... or a sentence end once a paragraph runs this long
 
 
 def new_session_id(now=None) -> str:
-    return time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(now))
+    return time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(now)) + "-" + secrets.token_hex(4)
 
 
 def is_session_id(value) -> bool:
@@ -102,7 +103,7 @@ class SessionWriter:
         self.md_path = root / f"{meta['id']}.md"
         self.wav_path = root / f"{meta['id']}.wav" if save_audio else None
         self._segments = []
-        self._f = open(self.jsonl_path, "w", encoding="utf-8")
+        self._f = open(self.jsonl_path, "x", encoding="utf-8")
         self._line({"type": "session", **meta})
         self._wav = _open_wav(self.wav_path, meta.get("sample_rate", 16000)) if save_audio else None
 
@@ -125,11 +126,13 @@ class SessionWriter:
 
     def close(self, end: dict) -> dict:
         """Write the end line, render the markdown, close the audio."""
-        self._line({"type": "end", **end})
-        self._f.close()
+        try:
+            self._line({"type": "end", **end})
+        finally:
+            self._f.close()
+            if self._wav is not None:
+                self._wav.close()
         self.md_path.write_text(render_md(self.meta, self._segments, end), encoding="utf-8")
-        if self._wav is not None:
-            self._wav.close()
         return self.files
 
 

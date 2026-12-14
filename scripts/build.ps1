@@ -1,7 +1,8 @@
 # End-to-end release build: PyInstaller engine -> Tauri NSIS installer.
 #   .\scripts\build.ps1
-# Produces src-tauri\target\release\bundle\nsis\EZSTT_<version>_x64-setup.exe
+# Produces src-tauri\target\release\bundle\nsis\Rechnik_<version>_x64-setup.exe
 
+param([switch]$SkipSmoke)
 $ErrorActionPreference = "Stop"
 $repo = Split-Path $PSScriptRoot -Parent
 
@@ -20,12 +21,8 @@ Write-Host "== EZSTT $version =="
 # -- 1) engine (PyInstaller onedir) -------------------------------------------
 $python = "$repo\engine\.venv\Scripts\python.exe"
 if (-not (Test-Path $python)) { throw "engine venv missing - see README dev setup" }
-& $python -m PyInstaller --version *> $null
-if ($LASTEXITCODE) {
-    Write-Host "installing pyinstaller..."
-    & $python -m pip install --disable-pip-version-check -r "$repo\engine\requirements-build.txt"
-    if ($LASTEXITCODE) { throw "pip install pyinstaller failed" }
-}
+& $python -m pip check
+if ($LASTEXITCODE) { throw "Check engine/requirements-windows.lock" }
 Write-Host "== building engine (PyInstaller) =="
 Push-Location "$repo\engine"
 try {
@@ -36,12 +33,12 @@ try {
 # -- 2) engine smoke test (CPU: catches missing DLLs/data in the bundle) ------
 Write-Host "== engine smoke test =="
 $smokeModel = "$repo\models\whisper-base-int8"
-if (Test-Path $smokeModel) {
+if (-not $SkipSmoke -and (Test-Path $smokeModel)) {
     & "$repo\engine\dist\ezstt-engine\ezstt-engine.exe" --transcribe "$repo\tests\test_phrase.wav" `
         --model-dir $smokeModel --device CPU
     if ($LASTEXITCODE) { throw "engine smoke test failed" }
 } else {
-    Write-Warning "models\whisper-base-int8 not present - skipping smoke test"
+    Write-Host "Skipping optional local model test"
 }
 
 # -- 3) stage engine into Tauri resources -------------------------------------

@@ -35,7 +35,7 @@ def main():
             c.wait_state("NO_MODEL", 20, "first-run NO_MODEL")
             print("  ok  NO_MODEL on clean data dir")
 
-            r = c.request("download_model", {"id": model_id})
+            r = c.request("download_model", {"id": model_id, "confirmed": True})
             if not r.get("ok"):
                 fail(f"download_model: {r}", c.proc)
 

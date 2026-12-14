@@ -259,12 +259,13 @@ class StreamController:
                 "device": getattr(transcriber, "device", self.cfg.device),
                 "sample_rate": SAMPLE_RATE,
             }
+            streamer = self._make_streamer(transcriber, app.infer_lock)
             try:
                 writer = transcript.SessionWriter(
                     paths.transcripts_dir(), meta, self.cfg.stream_save_audio)
             except OSError as e:
                 raise StreamError("io_error", f"could not create the transcript: {e}")
-            s = _Session(meta, self._make_streamer(transcriber, app.infer_lock),
+            s = _Session(meta, streamer,
                          writer, transcriber, source)
             s.tap = lambda block: self._tap(s, block)
             try:

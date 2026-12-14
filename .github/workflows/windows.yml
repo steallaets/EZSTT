@@ -1,0 +1,81 @@
+name: Rechnik Windows x64
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/microphone-improvements]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: "1"
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      CARGO_NET_RETRY: "3"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Prepare Windows MSVC toolchain
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
+          rustup default stable-x86_64-pc-windows-msvc
+          cargo fetch --locked --manifest-path src-tauri/Cargo.toml
+      - name: Install verified wheels and test engine
+        run: |
+          python -m venv engine/.venv
+          $py = "engine/.venv/Scripts/python.exe"
+          & $py -m pip install --only-binary=:all: --require-hashes -r engine/requirements-windows.lock
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $py -m pip check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $py tests/test_forward.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $py -m unittest discover -s tests -p "unit_*.py" -v
+      - name: Verify frontend
+        run: |
+          npm ci --ignore-scripts --no-audit
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm ls --all
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build
+      - name: Check Rust and run unit tests
+        run: |
+          New-Item -Force -ItemType Directory src-tauri/binaries/engine | Out-Null
+          cargo check --locked --manifest-path src-tauri/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Package engine and NSIS installer
+        run: ./scripts/build.ps1 -SkipSmoke
+      - name: Collect only installer and checksum
+        run: |
+          $files = @(Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe)
+          if ($files.Count -ne 1) { throw "Expected one NSIS installer" }
+          New-Item -ItemType Directory artifacts | Out-Null
+          $file = $files[0]
+          Copy-Item $file.FullName artifacts/
+          $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($file.Name)" | Set-Content "artifacts/$($file.Name).sha256" -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rechnik-Windows-x64
+          path: |
+            artifacts/*-setup.exe
+            artifacts/*-setup.exe.sha256
+          retention-days: 14
+          if-no-files-found: error
