@@ -53,8 +53,10 @@ class _DeadSource:
     (settings can pick another mic); recordings just come back empty."""
     level = 0.0
 
+    error = "Microphone unavailable"
+
     def start(self):
-        pass
+        raise RuntimeError(self.error)
 
     def stop(self):
         import numpy as np
@@ -71,6 +73,8 @@ class Server:
         self._out = out
         self._out_lock = threading.Lock()
         self._state = "LOADING"
+        self.last_error = None
+        self.preview_deadline = 0
         self._preview = False
         self._shutdown = threading.Event()
         self.app: App | None = None
@@ -94,6 +98,11 @@ class Server:
                     raise
 
     def _on_state(self, state, detail):
+        source = getattr(self.app, "source", None)
+        if state in {"READY", "IDLE"} and getattr(source, "error", None):
+            state, detail = "ERROR", source.error
+        if state == "ERROR":
+            self.last_error = detail
         self._state = state
         self._send({"event": "state", "state": state, "detail": detail})
 
@@ -140,6 +149,15 @@ class Server:
     def _level_pump(self):
         while not self._shutdown.is_set():
             app = self.app
+            if self._preview and time.monotonic() > self.preview_deadline:
+                self._cmd_mic_preview({"on": False})
+            if app:
+                current = (getattr(app.source, "active", False), getattr(app.source, "error", None))
+                if current != getattr(self, "_mic_status", None):
+                    self._mic_status = current
+                    self._send({"event": "capture", "active": current[0]})
+                    if current[1]:
+                        self._on_state("ERROR", current[1])
             # gate on the capture flag, not the state label: a stale result
             # flash landing mid-hold (worker lags the hotkey thread) would
             # otherwise freeze the pump for the rest of that hold
@@ -151,7 +169,7 @@ class Server:
                 self._shutdown.wait(IDLE_POLL_S)  # idle: don't wake at 30 Hz
                 continue
             level = float(getattr(app.source, "level", 0.0))
-            self._send({"event": "level", "value": round(level, 4)})
+            self._send({"event": "level", "value": round(level, 6), "rms": getattr(app.source, "rms", 0)})
             self._shutdown.wait(1.0 / hz)
 
     # -- request loop ----------------------------------------------------------
@@ -300,15 +318,19 @@ class Server:
     def _swap_mic(self):
         app = self.app
         old = app.source
-        if not isinstance(old, audio.MicSource):
+        if isinstance(old, audio.WavSource):
             return  # WAV test source - leave it alone
         try:
             new = audio.MicSource.from_config(self.cfg)
         except Exception as e:
             raise ProtocolError("mic_error", str(e))
-        new.set_monitor(self._preview)
+        self._preview = False
         app.source = new
         old.close()
+        if new.error:
+            self._on_state("ERROR", new.error)
+        elif app.transcriber and not app.is_loading:
+            self._on_state("READY", "")
 
     def _cmd_list_mics(self, params):
         try:
@@ -340,11 +362,36 @@ class Server:
 
     def _cmd_mic_preview(self, params):
         on = bool(params.get("on"))
-        self._preview = on
         source = self.app.source if self.app else None
         if isinstance(source, audio.MicSource):
-            source.set_monitor(on)
+            try:
+                source.set_monitor(on)
+            except Exception as exc:
+                source.error = str(exc)
+                self._on_state("ERROR", str(exc))
+                raise ProtocolError("mic_error", str(exc))
+        elif on:
+            raise ProtocolError("mic_error", "Microphone unavailable")
+        self.preview_deadline = time.monotonic() + 30
+        self._preview = on
         return {"preview": on}
+
+    def _cmd_calibrate(self, params):
+        try:
+            return {"threshold": audio.recommend_threshold(params["noise"], params["speech"])}
+        except ValueError as exc:
+            raise ProtocolError("calibration", str(exc))
+
+    def _cmd_diagnostics(self, params):
+        app = self.app
+        source = getattr(app, "source", None)
+        model = getattr(app, "transcriber", None)
+        return dict(version=__version__, state=self._state, error=self.last_error,
+                    model=getattr(app, "active_model", None) if model else None,
+                    device=getattr(model, "device", None), loading=bool(app and app.is_loading),
+                    mic=getattr(source, "name", None), active=getattr(source, "active", False),
+                    preview=self._preview, offline=self.cfg.offline_only,
+                    **getattr(app, "metrics", {}))
 
     # -- models ------------------------------------------------------------------
 

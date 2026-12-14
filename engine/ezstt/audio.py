@@ -46,7 +46,14 @@ class MicSource:
         self._io = threading.RLock()
         self.error = None
         self.sample_rate = sample_rate
-        self.device = resolve_input_device(device)
+        self.spec = device
+        self.device = None
+        self.name = None
+        self.rms = 0.0
+        try:
+            self._resolve()
+        except Exception as exc:
+            self.error = str(exc)
         self.keep_open = keep_open
         self.level = 0.0  # smoothed raw RMS while capturing (for the level meters)
         self.monitor = False  # keep .level updating while idle (settings mic preview)
@@ -76,9 +83,21 @@ class MicSource:
         return cls(sample_rate=cfg.sample_rate, device=cfg.input_device,
                    keep_open=cfg.keep_mic_open)
 
+    def _resolve(self):
+        self.device = resolve_input_device(self.spec)
+        self.name = sd.query_devices(self.device)["name"]
+
+    @property
+    def active(self):
+        try:
+            return self._stream is not None and self._stream.active
+        except Exception:
+            return False
+
     def _open_stream(self):
         if self._closed.is_set():
             raise RuntimeError("Microphone closed")
+        self._resolve()
         stream = sd.InputStream(
             samplerate=self.sample_rate,
             channels=1,
@@ -107,6 +126,8 @@ class MicSource:
                         self._chunks.append(block)
             for tap in taps:
                 tap(block)
+        if self.monitor:
+            self.rms = float(np.sqrt(np.mean(indata[:, 0] ** 2)))
         if self._capturing or self.monitor or taps:
             self.level = smooth_level(self.level, indata[:, 0])
         else:
@@ -207,7 +228,11 @@ class MicSource:
     @serialized
     def start(self):
         if self._stream is None:
-            self._stream = self._open_stream()
+            try:
+                self._stream = self._open_stream()
+            except Exception as exc:
+                self.error = str(exc)
+                raise
         with self._lock:
             self._chunks = []
             self._capturing = True
@@ -358,15 +383,37 @@ def default_input_index() -> int | None:
 
 
 def resolve_input_device(spec):
-    """None -> default; int -> index; str -> first input device whose name contains it."""
-    if spec is None or isinstance(spec, int):
-        return spec
-    matches = [i for i, name in list_input_devices() if str(spec).lower() in name.lower()]
-    if not matches:
-        raise ValueError(
-            f"No input device matching {spec!r}. Run 'python main.py --list-devices' to see options."
-        )
-    return matches[0]
+    if spec is None:
+        index = default_input_index()
+        if index is not None:
+            return index
+    else:
+        devices = list_input_devices()
+        if type(spec) is int and spec in dict(devices):
+            return spec
+        if isinstance(spec, str):
+            exact = [i for i, name in devices if name.casefold() == spec.casefold()]
+            if len(exact) == 1:
+                return exact[0]
+            if not exact:
+                try:
+                    repaired = spec.encode("cp1251").decode("utf-8")
+                except UnicodeError:
+                    repaired = None
+                matches = [i for i, name in devices if name == repaired]
+                if len(matches) == 1:
+                    return matches[0]
+    raise ValueError("Microphone unavailable or ambiguous. Select the system default or another input.")
+
+
+def recommend_threshold(noise, speech):
+    if len(noise) < 10 or len(speech) < 10:
+        raise ValueError("Not enough audio samples")
+    floor = float(np.percentile(noise, 90))
+    voice = float(np.percentile(speech, 80))
+    if not 0 <= floor < voice / 1.5 or voice < 0.0001:
+        raise ValueError("Speech too quiet. Repeat calibration.")
+    return round(max(0.00001, min(1, floor + (voice - floor) * 0.2)), 5)
 
 
 def format_input_devices() -> str:

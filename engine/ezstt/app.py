@@ -74,6 +74,7 @@ class App:
         self.cfg = cfg
         self.source = source
         self.transcriber = transcriber
+        self.metrics = {}
         self._queue = queue.Queue()
         self._capturing = False
         self._loading = False
@@ -188,6 +189,10 @@ class App:
                 return
             samples, t_released = item
             duration = len(samples) / self.cfg.sample_rate
+            self.metrics = {"duration": round(duration, 3)}
+            if not len(samples):
+                self._emit("ERROR", "Microphone delivered no audio")
+                continue
             if duration < self.cfg.min_duration_s:
                 self._emit("NOSPEECH", f"recording too short ({duration:.2f}s), ignored")
                 self._idle_after_result()
@@ -220,6 +225,7 @@ class App:
                 paste_delay_ms=self.cfg.paste_delay_ms,
             )
             total_s = time.perf_counter() - t_released
+            self.metrics.update(inference=round(infer_s, 3), latency=round(total_s, 3))
             preview = text if len(text) <= 80 else text[:77] + "..."
             self._emit("INJECTED", f'"{preview}"')
             self._idle_after_result(
@@ -316,6 +322,7 @@ class App:
                 self.transcriber = None
                 self._emit("ERROR", f"model load failed: {e}")
             else:
+                self.active_model = Path(model_dir).name
                 self.transcriber = t
                 self.cfg.device = device
                 self._emit("READY", self._ready_detail())
