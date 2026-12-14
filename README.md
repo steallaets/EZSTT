@@ -1,154 +1,67 @@
-<p align="center">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg"/>
-  <img src="assets/logo-light.svg" alt="EZSTT logo (microphone icon via https://www.freepixel.com)" width="128"/>
-</picture>
-</p>
-<h1 align="center">EZ Speech-to-Text</h1>
+# Rechnik
 
+[Русская инструкция](README.ru.md) · [Build](docs/BUILD.md) · [Tests](docs/TESTING.md)
 
-<p align="center">Ultra efficient push-to-talk dictation for Windows that runs entirely on the Intel NPU.</p>
+Rechnik (Речник) is an independent Windows x64 dictation app based on
+[Aurick's EZSTT](https://github.com/aurickk/EZSTT). This fork has its own
+identity and artwork and is unaffiliated with the original developer.
 
-<p align="center">
-  <img src="assets/demo.gif" alt="EZSTT status overlay: bottom pill and YASB top island" width="840"/>
-</p>
+## Start here
 
+1. Use Windows 11 x64 with WebView2 and a working input. For NPU inference
+   install the appropriate Intel NPU driver. CPU inference is also available.
+2. Exit the original application from the tray to avoid competing hotkeys.
+   Build locally or download the **Rechnik-Windows-x64** artifact from a
+   successful [Windows build](docs/BUILD.md). Check the SHA-256 before running setup.
+3. Choose a processor in **Models**. Select a download and confirm internet
+   use for that model. You can also copy an existing compatible model folder to
+   `%APPDATA%\Rechnik\models\<manifest-id>` while the app is closed.
+   Files must match the embedded SHA-256 list before loading. Unlisted exports
+   cannot run through the desktop loader. First compilation can take minutes.
+4. For Russian use Whisper Base or Whisper Large V3 Turbo and set **Output →
+   Language** independently of **General → Interface language**. Parakeet
+   Unified, Distil Whisper and Small English are for English speech.
+5. Focus a scratch editor, hold Right Ctrl, speak and release. Toggle mode
+   starts and stops on successive presses. Escape cancels a live dictation.
+   Mouse4/Mouse5 use the side buttons and may also trigger application shortcuts.
 
-## Why
+## Controls
 
-I built EZSTT to replace the bloated default Windows Copilot. The dedicated Copilot key on my laptop keyboard was wired to an assistant I never used, so EZSTT take over that key over and turns it into a push-to-talk dictation button instead.
+**Audio** lets you select an exact input or the system default. If an input
+is missing, explicitly choose another or reconnect and refresh. Restart the
+engine if the driver still lists stale devices. Test for 15 seconds or
+calibrate with three seconds of quiet and five seconds of speech. A smaller
+RMS threshold admits quieter speech. Apply the recommendation or cancel.
+Keep mic open is optional and keeps the input active between recordings.
+Disabling microphone access stops dictation, preview and streaming.
 
-The other reason is efficiency. Dictation runs entirely on the Intel NPU, so it never hogs the GPU or CPU. It's also easy on the battery and super fast.
+**Status** reports engine state, selected processor of the loaded pipeline,
+actual input stream state, last dictation times in seconds and the last error.
+Latency runs from the end of capture through insertion. Parakeet can use
+CPU stages with an NPU encoder. Closing Settings leaves the tray active.
+Pause affects dictation shortcuts. Stop streaming separately. Quit exits the app.
 
-## Install
+## Data and connectivity
 
-1. Check the driver: Device Manager → Neural processors should list an Intel NPU. If missing, install the [Intel NPU driver](https://www.intel.com/content/www/us/en/download/794734/) and reboot. If you device does not have an NPU, you can still run in CPU mode but it is not recommended.
-2. [Download](https://github.com/aurickk/EZSTT/releases), run `EZSTT_<version>_x64-setup.exe`, and following the intallation procedures.
-3. First run opens Settings → Models. Here you can chose a speech-to-text model to download. Parakeet Unified 0.6B is recommended; see [Models](#models) below for the full list. After the download, the model is optimized for your NPU once (about a minute for Parakeet, ~15 min for the large Whisper models, ~20 s for Base); later startups load from cache in ~2 s.
-4. Chose a Hokey in Settings → Models, note that the Copilot key is supported for those looking to replace Windows 11 Copilot with EZSST.
-4. Hold [Hotkey] → speak → release. The text is pasted from your cursor.
-
-Everything user-owned lives in `%APPDATA%\EZSTT` (config.json, models\, cache\, logs\) and survives uninstall; delete that folder to reclaim the space.
-
-## Usage
-
-EZSTT lives in the system tray and dictates into whatever window has focus.
-
-- Dictate (push-to-talk): hold your hotkey (Right Ctrl by default), speak, and release. The transcribed text is inserted at the cursor of the focused app. Transcription runs on your NPU and is typically ready within a fraction of a second of releasing the key.
-- Toggle mode: for longer dictation, switch Settings → General → Mode to Toggle.
-- Tray icon: the colored star shows status (ready, listening, transcribing, loading, error). Left-click it to open Settings; right-click for Settings… and Quit EZSTT.
-- Status overlay: a small on-screen pill appears while listening and transcribing so you get feedback without watching the tray. Hide it, change its opacity, or pick its placement under Settings → General (see [Status overlay](#status-overlay)).
-
-Very short taps and clips with no speech are ignored on purpose (so a stray key-press or silence never doesn't paste hallucinate model text); the tuning thresholds are in [Configuration](#configuration).
-
-
-## Status overlay
-
-The overlay has two placements, previewed live in Settings → General → Overlay placement:
-
-**Bottom pill** (default) — a pill above the taskbar, centered. A level meter while you talk, then the outcome as an icon and a word (inserted, no speech, error…). The pill resizes to its content with animations.
-
-<p align="center"><img src="assets/overlay-bottom.gif" alt="Bottom pill: listening, transcribing, inserted" width="720"/></p>
-
-**Top island** — for [YASB](https://github.com/amnweb/yasb) users running the *adaptive* bar style. The overlay becomes a wing that pops out of the left side of the bar's center island. See [docs/yasb](docs/yasb/README.md) for the requirements and the full config to recreate my bar in the picture.
-
-<p align="center"><img src="assets/overlay-island.gif" alt="Top island: the wing joined to the YASB visualizer island" width="720"/></p>
-
-## Streaming mode
-
-Besides push-to-talk, EZSTT can transcribe **continuously**, you can leave the laptop open in a lecture and get a running transcript, live and afterwards, without anything leaving the machine.
-
-- **Start / stop**: tray → *Start streaming*, or Settings → Streaming (optional title, live transcript pane). While a session runs the status pill stays up with a pulsing red dot (in the island: at the center of the orb), the elapsed time and its live level meter, so you can see it is hearing you; push-to-talk keeps working as usual.
-- **Transcripts** land in `%APPDATA%\EZSTT\transcripts\` (Settings → Streaming → *Open transcripts folder*): `<id>.jsonl` written as text is recognized (a crash loses nothing), `<id>.md` with `[mm:ss]` paragraph stamps when the recording ends, and `<id>.wav` if *Keep the audio* is on (~115 MB per hour).
-- **Forward to a server**: Settings → Streaming → *Forward to a server* pushes the live session (segments, the tentative tail, the audio clock) to a server of yours with a bearer token, and lets that server start and stop recordings. Outbound only, off by default; the protocol is in [docs/forwarding.md](docs/forwarding.md).
-
-## Models
-
-Download, switch between, and delete models. Choose NPU or CPU under Settings → Models. Every model runs fully on-device.
-
-| Model | Size | Notes |
-|---|---|---|
-| **Parakeet Unified 0.6B** ★ | ~1.3 GB | Best for English, top accuracy for dictation and the model built for streaming (about 1 s behind speech). English only. |
-| **Distil-Whisper Large v3** | ~780 MB | Whisper Large v3 accuracy at ~2× the speed. English only. |
-| **Whisper Large v3 Turbo** | ~830 MB | Multilingual, best accuracy for non-English. |
-| **Whisper Small (English)** | ~260 MB | Fast and light, tuned for English. |
-| **Whisper Base** | ~85 MB | Small and fast — a quick start; accuracy is basic. |
-
-Each model is optimized for your NPU once after download (about a minute for Parakeet, ~15 min for the large Whisper models, ~20 s for Base); later startups load from the compiled cache in ~2 s.
-
-Parakeet Unified is NVIDIA's [parakeet-unified-en-0.6b](https://huggingface.co/nvidia/parakeet-unified-en-0.6b) (NVIDIA Open Model License) in [FluidInference's OpenVINO export](https://huggingface.co/FluidInference/parakeet-unified-en-0.6b-ov); the same encoder serves push-to-talk and streaming.
-
-## Building from source
-
-### Prerequisites (Windows x64)
-
-| tool | install | notes |
-|---|---|---|
-| Python 3.12 | `winget install Python.Python.3.12` | must be reachable as `py -3.12` |
-| Node 18+ | `winget install OpenJS.NodeJS.LTS` | provides `npm` |
-| Rust (stable, MSVC) | `winget install Rustlang.Rustup` | then `rustup default stable-msvc` |
-| MSVC Build Tools | `winget install Microsoft.VisualStudio.2022.BuildTools` | select **Desktop development with C++** |
-| WebView2 runtime | preinstalled on Windows 11 | [evergreen installer](https://developer.microsoft.com/microsoft-edge/webview2/) otherwise |
-
-### Set up
-
-```powershell
-git clone <repo-url> EZSTT
-cd EZSTT
-
-# Python engine venv + runtime deps
-py -3.12 -m venv engine\.venv
-engine\.venv\Scripts\pip install -r engine\requirements.txt
-
-# frontend + Tauri deps
-npm install
-```
-
-### Run in dev
-
-```powershell
-.\scripts\dev.ps1        # engine only, prints status to the console
-npm run tauri dev        # full app (debug builds spawn engine\.venv directly)
-```
-
-### Build the release installer
-
-```powershell
-.\scripts\build.ps1
-```
-
-`build.ps1` runs the full pipeline: PyInstaller bundles the engine
-(`engine\dist\ezstt-engine\`, using `engine\requirements-build.txt`, installed
-automatically if missing) → a CPU smoke test → stages it into
-`src-tauri\binaries\engine\` → `npm run tauri build` → NSIS installer at:
-
-```
-src-tauri\target\release\bundle\nsis\EZSTT_<version>_x64-setup.exe
-```
-
-
-### Tests (all under `tests\`, run inside `engine\.venv`)
-
-| script | proves |
-|---|---|
-| `test_protocol.py` | protocol conversation: validation, persistence, model swap, shutdown |
-| `test_e2e.py [--serve]` | hook → NPU → injection into a scratch window |
-| `test_focus.py` | **foreground never changes** while the overlay lives (the fatal failure mode) |
-| `test_hotkey_swap.py` | live hotkey swap incl. copilot-chord F23 suppression |
-| `test_model_download.py [--model id]` | first-run download → NPU verify → READY (network + NPU) |
-| `test_parakeet_decode.py` | Parakeet greedy TDT decode loop (pure Python, no hardware) |
-| `test_stream_decode.py` | streaming chunk streamer: decode-loop contract and window/cursor math on fakes, then the test phrase through the real Parakeet-Unified (NPU; `EZSTT_TEST_DEVICE=CPU` without one) |
-| `test_stream_protocol.py` | streaming mode end to end: `stream_*` commands and transcript files on the WAV source (NPU) |
-| `test_forward.py` | forwarding to a server: heartbeats, server-issued start/stop, replay from the ack after an outage, against a fake sync server (NPU) |
-| `tools/stream_bench.py` | (tool, not a gate) WER of a model's chunk/lookahead on real 20-minute talks with human transcripts — run after touching a transcriber's `chunk_frames` / `right_frames` or the decode loop |
-| `test_restart.py` | supervisor respawns a killed engine |
-| `test_installed.py` | NSIS silent install → first-run → orphan check → uninstall |
-
-## Limitations
-
-- No GPU support (NPU and CPU only).
-- Windows only.
-- Streaming mode is buffered streaming (a window re-encoded every chunk), not a cache-aware streaming model: committed text trails speech by about a second with Parakeet Unified. A cache-aware model would get below half a second at the cost of some accuracy; its OpenVINO export exists but is not wired up.
+- Offline Only starts enabled. Recognition uses local OpenVINO. The app does
+  not check for updates. Explicit model downloads contact Hugging Face and
+  its delivery network without changing this preference. Windows, WebView2,
+  the installer and other applications have their own network policies.
+- With Offline Only off, set an HTTPS URL and optional token, then enable
+  [Forward](docs/forwarding.md) to send new live text and session metadata.
+  The recipient can retain them. There are no remote recording controls.
+- Normal dictation inserts text at the current focus. Paste mode temporarily
+  uses the system clipboard and restores previous Unicode text when available.
+  Windows history and sync can retain it. Choose Type to avoid the clipboard.
+- Streaming writes UTF-8 JSONL and Markdown under `transcripts`. Optional WAV
+  is off by default. Manually delete unwanted sessions after stopping.
+- Settings, backups, models, compiled cache, transcripts and logs are under
+  `%APPDATA%\Rechnik`. They may survive uninstall. DPAPI protects Forward
+  tokens for the Windows user. Text files and WAV are not encrypted.
+  Logs include device names, errors and timing. The UI remembers its last tab
+  and locale in WebView storage. Review files before sharing.
+- Standard startup uses a per-user Run entry. Optional elevated startup creates
+  a scheduled task after a UAC prompt. Disable it before uninstalling.
 
 ## Acknowledgements
 
