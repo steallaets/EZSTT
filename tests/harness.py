@@ -1,7 +1,7 @@
 """Shared test plumbing: the JSON-protocol client and process helpers.
 
 Every protocol-level test spawns `engine/main.py --serve` against a scratch
-EZSTT_DIR and speaks the same JSON-lines protocol; Client is that logic in
+RECHNIK_DIR and speaks the same JSON-lines protocol; Client is that logic in
 one place (line pump, id-matched requests, event queue with predicates).
 """
 
@@ -44,10 +44,10 @@ def fail(msg, proc=None):
 
 
 class Client:
-    """Spawns `main.py --serve` in a scratch EZSTT_DIR and speaks the protocol."""
+    """Spawns `main.py --serve` in a scratch RECHNIK_DIR and speaks the protocol."""
 
     def __init__(self, scratch, engine_args=()):
-        env = dict(os.environ, EZSTT_DIR=str(scratch))
+        env = dict(os.environ, RECHNIK_DIR=str(scratch))
         self.proc = subprocess.Popen(
             [sys.executable, str(REPO / "engine" / "main.py"), "--serve",
              *engine_args],

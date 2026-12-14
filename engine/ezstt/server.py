@@ -17,9 +17,9 @@ import time
 from pathlib import Path
 
 from ezstt import __version__, audio, paths, transcript
-from ezstt.forward import Forwarder
 from ezstt.app import App, console_printer
 from ezstt.config import CHOICES, DEFAULTS, raw_dict, save_config, validate_value
+from ezstt.forward import Forwarder
 from ezstt.hotkeys import parse_hotkey
 from ezstt.models import ModelManager
 from ezstt.stream import StreamController, StreamError
@@ -66,6 +66,13 @@ class _DeadSource:
         pass
 
 
+class _DisabledSource(_DeadSource):
+    error = None
+
+    def start(self):
+        raise RuntimeError("Microphone disabled")
+
+
 class Server:
     def __init__(self, cfg, make_source, out):
         self.cfg = cfg
@@ -99,6 +106,8 @@ class Server:
 
     def _on_state(self, state, detail):
         source = getattr(self.app, "source", None)
+        if state in {"IDLE", "READY"} and (not self.cfg.mic_enabled or getattr(self.app, "paused", False)):
+            state, detail = "PAUSED", ""
         if state in {"READY", "IDLE"} and getattr(source, "error", None):
             state, detail = "ERROR", source.error
         if state == "ERROR":
@@ -128,12 +137,23 @@ class Server:
 
     def _boot(self):
         try:
-            source = self._make_source()
+            source = self._make_source() if self.cfg.mic_enabled else _DisabledSource()
         except Exception as e:
             print(f"[server] microphone unavailable, captures will be empty: {e}")
             self._send({"event": "state", "state": "ERROR",
                         "detail": f"microphone: {e}"})
             source = _DeadSource()
+        if self._shutdown.is_set():
+            source.close()
+            return
+        if (isinstance(source, audio.MicSource) and isinstance(self.cfg.input_device, str)
+                and source.name and source.name != self.cfg.input_device):
+            self.cfg.input_device = source.name
+            try:
+                save_config(self.cfg)
+            except OSError:
+                self._on_state("ERROR", "Could not save microphone settings")
+            self._emit_config()
         app = App(self.cfg, source, None)
         app.subscribe(self._on_state)
         app.subscribe(self._log_state)
@@ -157,6 +177,13 @@ class Server:
                     self._mic_status = current
                     self._send({"event": "capture", "active": current[0]})
                     if current[1]:
+                        if app.is_capturing:
+                            app.hotkey.notify_forced_stop()
+                            app.cancel()
+                        if self._preview:
+                            self._cmd_mic_preview({"on": False})
+                        if self.stream.live:
+                            self.stream.stop()
                         self._on_state("ERROR", current[1])
             # gate on the capture flag, not the state label: a stale result
             # flash landing mid-hold (worker lags the hotkey thread) would
@@ -182,7 +209,7 @@ class Server:
             try:
                 req = json.loads(line)
             except ValueError:
-                print(f"[server] dropping unparseable request line")
+                print("[server] dropping unparseable request line")
                 continue
             rid = req.get("id")
             cmd = req.get("cmd")
@@ -206,8 +233,8 @@ class Server:
                     break
         self._shutdown.set()
         try:
-            self._stop_forwarder()
             self.stream.stop()
+            self._stop_forwarder()
         finally:
             self.stream.hub.close()
             if self.app is not None:
@@ -229,8 +256,11 @@ class Server:
         # finish a running recording (one flush chunk) BEFORE answering: the
         # shell only waits a few seconds for this response, and the transcript
         # files must be complete when the process goes away
-        self._stop_forwarder()
+        if self.app:
+            self.app.pause(True)
+            self._cmd_mic_preview({"on": False})
         self.stream.stop()
+        self._stop_forwarder()
         return {}
 
     def _config_payload(self):
@@ -277,9 +307,12 @@ class Server:
             patch["forward_enabled"] = False
         if "forward_url" in patch and patch["forward_url"] != self.cfg.forward_url:
             patch.setdefault("forward_token", "")
+            patch.setdefault("forward_enabled", False)
+        if patch.get("forward_enabled") and not patch.get("forward_url", self.cfg.forward_url):
+            raise ProtocolError("configuration", "Enter an HTTPS server URL first")
         cfg, app = self.cfg, self.app
 
-        if app and (app.is_capturing or self.stream.live) and set(patch) & {
+        if app and patch.get("mic_enabled") is not False and (app.is_capturing or self.stream.live) and set(patch) & {
             "input_device", "keep_mic_open", "model", "device", "hotkey", "mode"
         }:
             raise ProtocolError("busy", "Stop recording first")
@@ -299,7 +332,12 @@ class Server:
                 app.apply_hotkey(cfg.hotkey, cfg.mode)
             if changed & {"language"}:
                 app.apply_language(cfg.language)
-            if changed & {"input_device", "keep_mic_open"}:
+            if "mic_enabled" in changed and not cfg.mic_enabled:
+                app.hotkey.notify_forced_stop()
+                app.cancel()
+                self._cmd_mic_preview({"on": False})
+                self.stream.stop()
+            if changed & {"mic_enabled", "input_device", "keep_mic_open"}:
                 self._swap_mic()
             if changed & {"model", "device"}:
                 if is_model_dir(cfg.model_dir):
@@ -336,12 +374,11 @@ class Server:
         if isinstance(old, audio.WavSource):
             return  # WAV test source - leave it alone
         try:
-            new = audio.MicSource.from_config(self.cfg)
+            new = audio.MicSource.from_config(self.cfg) if self.cfg.mic_enabled else _DisabledSource()
         except Exception as e:
             raise ProtocolError("mic_error", str(e))
         self._preview = False
-        app.source = new
-        old.close()
+        app.replace_source(new)
         if new.error:
             self._on_state("ERROR", new.error)
         elif app.transcriber and not app.is_loading:
@@ -376,7 +413,9 @@ class Server:
         return {"devices": Server._ov_devices}
 
     def _cmd_mic_preview(self, params):
-        on = bool(params.get("on"))
+        on = params.get("on") is True
+        if on and not self.cfg.mic_enabled:
+            raise ProtocolError("disabled", "Microphone disabled")
         source = self.app.source if self.app else None
         if isinstance(source, audio.MicSource):
             try:
@@ -554,9 +593,13 @@ class Server:
     # -- streaming mode ----------------------------------------------------------------
 
     def _cmd_stream_start(self, params):
+        if not self.cfg.mic_enabled:
+            raise ProtocolError("disabled", "Microphone disabled")
         try:
             session = self.stream.start(params.get("title"))
         except StreamError as e:
+            if e.code == "mic_error":
+                self._on_state("ERROR", str(e))
             raise ProtocolError(e.code, str(e))
         return {"session": session}
 
@@ -575,13 +618,6 @@ class Server:
         return {"transcripts": transcript.list_sessions(paths.transcripts_dir())}
 
     # -- forwarding to a server --------------------------------------------------------
-
-    def _engine_status(self):
-        """The `engine` block of every sync body."""
-        cfg = self.cfg
-        return {"version": __version__, "state": self._state,
-                "model": Path(cfg.model_dir).name if cfg.model_dir else None,
-                "device": cfg.device}
 
     def _forward_payload(self):
         if self.forwarder is not None:

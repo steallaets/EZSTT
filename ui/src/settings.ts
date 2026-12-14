@@ -507,6 +507,11 @@ function syncControls() {
   setSeg("device", String(cfg.device ?? "NPU"));
   $<HTMLInputElement>("overlay").checked = cfg.overlay !== false;
   setPlacement(String(cfg.overlay_placement ?? "bottom"));
+  const disabled = cfg.mic_enabled === false;
+  $<HTMLInputElement>("mic_enabled").checked = !disabled;
+  for (const id of ["keep_mic_open", "mic-test", "status-test", "calibrate", "stream-toggle"]) {
+    $<HTMLButtonElement>(id).disabled = disabled;
+  }
   $<HTMLInputElement>("keep_mic_open").checked = cfg.keep_mic_open === true;
   $<HTMLInputElement>("restore_clipboard").checked = cfg.restore_clipboard !== false;
   for (const [key, set] of Object.entries(sliderSetters)) {
@@ -703,16 +708,16 @@ $("quit").addEventListener("click", () => void quitApp());
 // external links: open in the default browser, never navigate the webview
 $("freepixel-link").addEventListener("click", (ev) => {
   ev.preventDefault();
-  invoke("open_credits_url").catch(() => {});
+  invoke("open_credits_url").catch(showError);
 });
 $("author-link").addEventListener("click", (ev) => {
   ev.preventDefault();
-  invoke("open_author_url").catch(() => {});
+  invoke("open_author_url").catch(showError);
 });
 $("yasb-guide-link").addEventListener("click", (ev) => {
   ev.preventDefault();
   ev.stopPropagation(); // reading the guide must not pick the placement
-  invoke("open_yasb_guide_url").catch(() => {});
+  invoke("open_yasb_guide_url").catch(showError);
 });
 
 // dictation test box: the engine injects at the focused control, so the box
@@ -741,7 +746,7 @@ let streamStartedAt = 0; // ms epoch, derived from stream_status.elapsed_s
 function renderStream(session: StreamSession | null) {
   streamGroup.classList.toggle("live", streamLiveNow);
   streamToggle.textContent = t(streamLiveNow ? "Stop" : "Start");
-  streamToggle.disabled = false;
+  streamToggle.disabled = cfg.mic_enabled === false;
   if (streamLiveNow) {
     streamState.textContent = t("Recording") + (session?.title ? " · " + session.title : "");
     streamTimer.textContent = formatClock((Date.now() - streamStartedAt) / 1000);
@@ -837,7 +842,7 @@ streamToggle.addEventListener("click", async () => {
     }
   } catch (e) {
     showError(e as EngineError);
-    streamToggle.disabled = false;
+    streamToggle.disabled = cfg.mic_enabled === false;
   }
 });
 streamTitle.addEventListener("keydown", (ev) => {
@@ -852,7 +857,7 @@ bindToggle("stream_save_audio");
 
 /* ---- forward to a server ---------------------------------------------------- */
 
-bindToggle("forward_enabled");
+
 bindCommitInput($<HTMLInputElement>("forward_url"), "forward_url",
   (raw) => raw.replace(/\/+$/, ""), showError);
 bindCommitInput($<HTMLInputElement>("forward_token"), "forward_token", (raw) => raw || null, showError);
@@ -916,9 +921,12 @@ document.addEventListener("visibilitychange", () => {
 });
 
 onEngineEvent((e) => {
-  if (e.event === "state") {
+  if (e.event === "capture") {
+    $("capture").textContent = t(e.active ? "Mic active" : "Mic closed");
+  } else if (e.event === "state") {
     const wasLoading = prevState === "LOADING";
     setState(e.state as string, (e.detail as string) ?? "");
+    if (e.state === "ERROR" && e.detail) showError(String(e.detail));
     if (e.state === "READY" && wasLoading) {
       void refreshModels(); // a model swap actually finished
     }
@@ -957,7 +965,15 @@ void (async () => {
 })();
 
 const translateError = message;
-bindToggle("offline_only");
+for (const key of ["mic_enabled", "offline_only", "forward_enabled"]) {
+  $<HTMLInputElement>(key).onchange = async () => {
+    const checked = $<HTMLInputElement>(key).checked;
+    if (key === "mic_enabled" && !checked) await stopTest();
+    if (patchTimer !== undefined) clearTimeout(patchTimer);
+    pendingPatch[key] = checked;
+    await flushPatch();
+  };
+}
 $("ui_language").onchange = () => save("ui_language", $<HTMLSelectElement>("ui_language").value);
 $("clear-token").onclick = () => save("forward_token", "");
 $("refresh-mics").onclick = async () => { await loadLists(); syncControls(); };

@@ -34,7 +34,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="ezstt-engine",
+    name="rechnik-engine",
     console=True,
     icon="../src-tauri/icons/icon.ico",
     upx=False,
@@ -45,5 +45,5 @@ coll = COLLECT(
     a.binaries,
     a.datas,
     upx=False,
-    name="ezstt-engine",
+    name="rechnik-engine",
 )

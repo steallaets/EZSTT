@@ -1,4 +1,4 @@
-# One-time model download + conversion to OpenVINO IR (the only step that uses the network).
+# One-time model download + conversion to OpenVINO IR.
 # Usage:  .\export_model.ps1                          # whisper-large-v3-turbo, INT8 (default)
 #         .\export_model.ps1 -Model small             # faster, less accurate
 #         .\export_model.ps1 -Model large-v3-turbo -WeightFormat int4
@@ -36,4 +36,4 @@ $sizeMB = [math]::Round((Get-ChildItem $outDir -Recurse | Measure-Object Length 
 Write-Host ""
 Write-Host "Done. Model IR: $outDir ($sizeMB MB)"
 Write-Host "Point config.json at it:  `"model_dir`": `"models/whisper-$Model-$WeightFormat`""
-Write-Host "The app never touches the network; you can delete .venv-export now if you like."
+Write-Host "Experimental export only. The desktop app accepts models pinned in its embedded manifest."

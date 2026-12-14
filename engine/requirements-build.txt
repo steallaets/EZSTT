@@ -1,2 +1,2 @@
-# Build-time only (used by scripts/build.ps1 to package ezstt-engine.exe). Not a runtime dependency.
+# Build-time only (used by scripts/build.ps1 to package rechnik-engine.exe). Not a runtime dependency.
 pyinstaller==6.21.0

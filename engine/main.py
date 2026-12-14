@@ -1,4 +1,4 @@
-"""EZSTT engine - push-to-talk dictation running Whisper on the Intel NPU.
+"""Rechnik engine - push-to-talk dictation running Whisper on the Intel NPU.
 
 Hold (or toggle) the hotkey, speak, release - the transcription is injected
 at the cursor of whatever window has focus. Dictation is fully local.
@@ -14,17 +14,15 @@ from ezstt import paths
 
 
 def _setup_stdio():
-    try:
-        # piped stdout defaults to cp1252 on Windows and would crash on glyphs
-        sys.stdin.reconfigure(encoding="utf-8", errors="strict")
-        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-        sys.stdout.reconfigure(line_buffering=True, encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    # Tauri serializes JSON Lines as UTF-8 even on legacy Windows code pages.
+    for pipe in (sys.stdin, sys.stdout, sys.stderr):
+        if pipe is not None and hasattr(pipe, "reconfigure"):
+            pipe.reconfigure(encoding="utf-8", errors="strict" if pipe is sys.stdin else "replace",
+                             line_buffering=True)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="EZSTT - push-to-talk dictation on the Intel NPU")
+    parser = argparse.ArgumentParser(description="Rechnik - push-to-talk dictation on the Intel NPU")
     parser.add_argument("--config", default=str(paths.config_path()))
     parser.add_argument("--serve", action="store_true",
                         help="JSON-lines protocol on stdio (GUI sidecar mode)")
@@ -99,7 +97,7 @@ def main():
         make_source = lambda: audio.MicSource.from_config(cfg)
         mic_desc = cfg.input_device or "system default"
 
-    print("EZSTT - local dictation on the Intel NPU")
+    print("Rechnik - local dictation on the Intel NPU")
     print(f"  mic:       {mic_desc}")
     print(f"  hotkey:    {cfg.hotkey} ({cfg.mode} mode)")
     print(f"  language:  {cfg.language}   injection: {cfg.injection_method}")

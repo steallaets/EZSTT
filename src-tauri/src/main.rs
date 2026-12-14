@@ -46,6 +46,9 @@ fn quit_app(app: AppHandle) {
 /// to sanitize before it reaches cmd's re-lexing.
 fn open_url(url: &str) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
+    if engine::OFFLINE.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(tray::tr("Offline Only"));
+    }
     std::process::Command::new("cmd")
         .args(["/C", "start", "", url])
         .creation_flags(engine::CREATE_NO_WINDOW)
@@ -144,6 +147,11 @@ pub fn open_settings(app: &AppHandle) {
                     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                         api.prevent_close();
                         let _ = hide.hide();
+                        let engine = hide.state::<Arc<Engine>>().inner().clone();
+                        std::thread::spawn(move || {
+                            let _ = engine
+                                .request("mic_preview", Some(serde_json::json!({"on":false})));
+                        });
                     }
                 });
             }

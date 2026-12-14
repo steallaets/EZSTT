@@ -1,6 +1,6 @@
 """Scripted conversation against `main.py --serve` (no GUI needed).
 
-Runs the engine against a scratch EZSTT_DIR, exercising: hello line, NO_MODEL
+Runs the engine against a scratch RECHNIK_DIR, exercising: hello line, NO_MODEL
 first-run path, config validation errors, config persistence, a real model
 load through swap_transcriber (CPU, using the repo's dev model if present),
 mic preview level events, and clean shutdown.

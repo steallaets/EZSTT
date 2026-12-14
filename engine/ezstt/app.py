@@ -120,6 +120,16 @@ class App:
 
     # -- state machine ------------------------------------------------------
 
+    def replace_source(self, new):
+        with self._lock:
+            if self._capturing:
+                self.hotkey.notify_forced_stop()
+                self._capturing = False
+                if self._watchdog:
+                    self._watchdog.cancel()
+            old, self.source = self.source, new
+            old.close()
+
     def cancel(self):
         self._on_deactivate(cancel=True)
 
@@ -134,7 +144,7 @@ class App:
         self._emit("PAUSED" if paused else ("READY" if self.transcriber else "NO_MODEL"))
 
     def _on_activate(self):
-        if self.paused:
+        if self.paused or not self.cfg.mic_enabled:
             return
         if self._loading:
             self._emit("LOADING", "model is still loading, try again in a moment")
@@ -145,11 +155,12 @@ class App:
         with self._lock:
             if self._capturing:
                 return
-            if self._stop.is_set():
+            if self._stop.is_set() or self.paused or not self.cfg.mic_enabled:
                 return
             try:
                 self.source.start()
             except Exception as exc:
+                self.hotkey.notify_forced_stop()
                 self._emit("ERROR", f"microphone: {exc}")
                 return
             self._capturing = True

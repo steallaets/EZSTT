@@ -8,12 +8,12 @@ patch obey the same rules.
 """
 
 import json
-from urllib.parse import urlsplit
-from pathlib import Path
-
 import os
 import tempfile
 import threading
+from pathlib import Path
+from urllib.parse import urlsplit
+
 from ezstt import paths, vault
 from ezstt.transcriber import is_model_dir
 
@@ -22,7 +22,7 @@ DEFAULTS = {
     "mode": "hold",                  # "hold" (push-to-talk) or "toggle"
     "model": "parakeet-unified-en-0.6b",  # manifest id, or a path (relative to config dir)
     "device": "NPU",                 # "NPU" or "CPU" (GPU is not supported)
-    "input_device": None,            # null = default mic; int index or name substring
+    "input_device": None,            # null = default mic; legacy index or exact WASAPI name
     "language": "en",                # ISO code like "en", or "auto"
     "ui_language": "auto",
     "injection_method": "paste",     # "paste" (clipboard + Ctrl+V) or "type" (keystrokes)
@@ -34,6 +34,7 @@ DEFAULTS = {
     "min_speech_s": 0.2,             # recordings with less voiced audio are dropped
                                      # (never feed silence to Whisper - it hallucinates "Thank you.")
     "sample_rate": 16000,
+    "mic_enabled": True,
     "keep_mic_open": False,           # keep the input stream open so no speech is clipped
     "overlay": True,                 # show the on-screen status pill
     "overlay_opacity": 0.6,          # 0.3 .. 1.0 (pill placement only; the island is solid)
@@ -47,7 +48,7 @@ DEFAULTS = {
     "forward_enabled": False,
     "forward_url": "",               # e.g. https://transcripts.example.com
     "forward_token": "",
-    "forward_device": "",            # name shown on the server; empty = this computer's hostname
+    "forward_device": "",            # name shown on the server; empty = generic label
 }
 
 _LEGACY_ALIASES = {"model_dir": "model"}  # pre-1.0 config files
@@ -67,7 +68,7 @@ NUMERIC_LIMITS = {  # key -> (cast, min, max)
     "min_speech_s": (float, 0.0, 10.0),
     "overlay_opacity": (float, 0.3, 1.0),
 }
-_BOOL_KEYS = ("restore_clipboard", "keep_mic_open", "overlay",
+_BOOL_KEYS = ("mic_enabled", "restore_clipboard", "keep_mic_open", "overlay",
               "stream_save_audio", "forward_enabled", "offline_only")
 
 
@@ -98,7 +99,7 @@ def validate_value(key, value):
             raise ValueError("sample_rate must be 16000 (Whisper requirement)")
         value = 16000
     elif key == "input_device":
-        if not (value is None or isinstance(value, (int, str))):
+        if not (value is None or type(value) is int and value >= 0 or isinstance(value, str) and value.strip()):
             raise ValueError("input_device must be null, an index, or a name")
     elif key in ("hotkey", "language", "model"):
         value = str(value).strip()
@@ -246,10 +247,14 @@ def load_config(path) -> Config:
         try:
             data[key] = validate_value(key, user[key])
         except (ValueError, TypeError, OverflowError):
+            if key == "input_device":
+                data[key] = "Unavailable"
+            if key == "mic_enabled":
+                data[key] = False
             print(f"[config] invalid {key}, using default")
     if user.get("token_dpapi"):
         data["forward_token"] = vault.unseal(user["token_dpapi"])
-    if data["offline_only"]:
+    if data["offline_only"] or not data["forward_url"]:
         data["forward_enabled"] = False
     cfg = Config(data, path)
     cfg.extra = {k: v for k, v in user.items() if k not in DEFAULTS and k != "token_dpapi"}

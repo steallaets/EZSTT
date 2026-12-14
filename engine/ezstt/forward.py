@@ -1,9 +1,10 @@
 """Outbound-only live segments. Never replay a previous session."""
 import json
-from .network import outbound
 import threading
 import time
 import urllib.request
+
+from .network import outbound
 
 SYNC_PATH = "/api/ingest/sync"
 

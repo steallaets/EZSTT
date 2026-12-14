@@ -160,5 +160,21 @@
   "Whisper Large v3 accuracy at ~2x the speed, English only. First-use NPU optimization takes ~15 min.": "Только английский язык. Первая оптимизация для NPU занимает около 15 минут.",
   "Multilingual — best accuracy for non-English. First-use NPU optimization takes ~15 min.": "Многоязычная модель. Первая оптимизация для NPU занимает около 15 минут.",
   "Fast and light, tuned for English.": "Быстрая компактная модель для английского языка.",
-  "Small and fast — a quick start; accuracy is basic.": "Небольшая быстрая модель с базовой точностью."
+  "Small and fast — a quick start; accuracy is basic.": "Небольшая быстрая модель с базовой точностью.",
+  "Allow microphone access": "Разрешить доступ к микрофону",
+  "Microphone disabled": "Доступ к микрофону отключён",
+  "Enter an HTTPS server URL first": "Сначала укажите адрес HTTPS",
+  "Could not save protected settings": "Не удалось сохранить защищённые настройки",
+  "already recording": "Запись уже идёт",
+  "no recording is running": "Нет активной записи",
+  "no model loaded": "Сначала загрузите модель",
+  "the model is still loading": "Модель ещё загружается",
+  "Recording is still finalizing": "Запись ещё завершается",
+  "Confirm the internet download first": "Подтвердите загрузку через интернет",
+  "Model already exists. Verify it or remove it manually.": "Модель уже есть на диске. Проверьте её или удалите вручную.",
+  "Model has no trusted manifest": "Для модели нет эталонных хешей",
+  "engine stopped, restarting…": "Движок остановлен, перезапуск…",
+  "engine keeps crashing, not restarting": "Повторный сбой движка. Автоматический перезапуск остановлен.",
+  "Disable Offline Only first": "Сначала отключите автономный режим",
+  "Could not save microphone settings": "Не удалось сохранить настройки микрофона"
 }

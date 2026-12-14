@@ -21,12 +21,13 @@
     "copyright": "Copyright © 2026 Aurick",
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"],
-    "resources": { "binaries/engine": "engine" },
+    "resources": { "binaries/engine": "engine", "../LICENSE": "LICENSE" },
     "windows": {
       "webviewInstallMode": { "type": "embedBootstrapper" },
       "nsis": {
         "installMode": "currentUser",
-        "languages": ["English"]
+        "languages": ["English", "Russian"],
+        "displayLanguageSelector": true
       }
     }
   }

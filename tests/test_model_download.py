@@ -1,6 +1,6 @@
 """First-run model download E2E (network + NPU required).
 
-Clean scratch EZSTT_DIR -> NO_MODEL -> download the model from the pinned
+Clean scratch RECHNIK_DIR -> NO_MODEL -> download the model from the pinned
 manifest revision -> post-download verification compiles and runs it on the
 target device -> engine auto-selects it -> READY. This is the exact first-run
 user flow, and the release gate for every manifest entry.

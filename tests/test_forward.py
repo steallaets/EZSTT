@@ -1,9 +1,9 @@
 """Synthetic transport tests. No sockets, user configuration or recordings."""
 import io
 import json
-from pathlib import Path
 import sys
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase, main
 from unittest.mock import Mock, patch

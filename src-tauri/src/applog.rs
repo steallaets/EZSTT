@@ -28,9 +28,9 @@ extern "system" {
     fn GetLocalTime(t: *mut SystemTime);
 }
 
-/// The log directory shared with the engine (EZSTT_DIR overrides for tests).
+/// The log directory shared with the engine (RECHNIK_DIR overrides for tests).
 pub fn logs_dir() -> Option<PathBuf> {
-    let dir = match std::env::var_os("EZSTT_DIR") {
+    let dir = match std::env::var_os("RECHNIK_DIR") {
         Some(d) => PathBuf::from(d).join("logs"),
         None => PathBuf::from(std::env::var_os("APPDATA")?).join("Rechnik/logs"),
     };

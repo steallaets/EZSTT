@@ -1,6 +1,6 @@
 """Focus-regression + E2E test for the Tauri shell (the M2 gate).
 
-Launches the built debug ezstt.exe (Rust shell + real engine via the venv,
+Launches the built debug rechnik.exe (Rust shell + real engine via the venv,
 WAV standing in for the mic), moves focus to a local text window, dictates,
 and asserts BOTH that the text lands AND that the foreground window never
 changes while the overlay appears/animates/hides. The overlay stealing focus
@@ -29,7 +29,7 @@ from test_e2e import take_foreground  # noqa: E402  (reuse the ALT trick)
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(ROOT)
-EXE = os.path.join(REPO, "src-tauri", "target", "debug", "ezstt.exe")
+EXE = os.path.join(REPO, "src-tauri", "target", "debug", "rechnik.exe")
 EXPECTED = "quick brown fox"
 
 user32 = ctypes.windll.user32
@@ -89,7 +89,7 @@ def main():
     # keep running - match by path, not image name)
     check = subprocess.run(
         ["powershell", "-NoProfile", "-Command",
-         "(Get-Process ezstt -ErrorAction SilentlyContinue).Path"],
+         "(Get-Process rechnik -ErrorAction SilentlyContinue).Path"],
         capture_output=True, text=True)
     running = [p.strip().lower() for p in check.stdout.splitlines() if p.strip()]
     if os.path.abspath(EXE).lower() in running:

@@ -1,9 +1,9 @@
 """Microphone capture: 16 kHz mono float32, buffered only while active."""
 
-from functools import wraps
 import threading
 import time
 import wave
+from functools import wraps
 
 import numpy as np
 import sounddevice as sd
@@ -25,10 +25,8 @@ def serialized(fn):
 class MicSource:
     """Buffers mic audio between start() and stop().
 
-    By default the input stream stays open the whole time: opening the device
-    on each hotkey press costs 100-300 ms and clips the start of the utterance.
-    While not capturing, incoming frames are discarded immediately - nothing is
-    stored. Set keep_open=False to open the device only while the key is held.
+    Idle streams close unless keep_open is explicitly enabled. The lifecycle
+    lock is separate from the callback lock so stop can drain callbacks.
 
     Taps (add_tap/remove_tap) receive every block regardless of capturing -
     the continuous feed behind streaming session. A tap runs on the PortAudio
@@ -86,6 +84,8 @@ class MicSource:
     def _resolve(self):
         self.device = resolve_input_device(self.spec)
         self.name = sd.query_devices(self.device)["name"]
+        if isinstance(self.spec, str) and self.name != self.spec:
+            self.spec = self.name
 
     @property
     def active(self):
@@ -97,7 +97,12 @@ class MicSource:
     def _open_stream(self):
         if self._closed.is_set():
             raise RuntimeError("Microphone closed")
-        self._resolve()
+        try:
+            self._resolve()
+        except Exception as exc:
+            self.error = str(exc)
+            self.name = None
+            raise
         stream = sd.InputStream(
             samplerate=self.sample_rate,
             channels=1,
@@ -127,7 +132,7 @@ class MicSource:
             for tap in taps:
                 tap(block)
         if self.monitor:
-            self.rms = float(np.sqrt(np.mean(indata[:, 0] ** 2)))
+            self.rms = float(np.std(indata[:, 0]))
         if self._capturing or self.monitor or taps:
             self.level = smooth_level(self.level, indata[:, 0])
         else:
@@ -185,16 +190,15 @@ class MicSource:
             return
         stream = self._stream
         if stream is not None:
-            if stream.active and time.monotonic() - self._last_frame < _STALL_REOPEN_S:
+            if self.active and time.monotonic() - self._last_frame < _STALL_REOPEN_S:
                 return
             print(f"[audio] input stream stalled "
                   f"({time.monotonic() - self._last_frame:.1f}s without frames); reopening")
+            self._stream = None
             try:
                 stream.abort()
+            finally:
                 stream.close()
-            except Exception:
-                pass
-            self._stream = None
         elif not self._wanted():
             return  # closed on purpose (keep_open=False, idle)
         elif time.monotonic() - self._last_frame < _REOPEN_RETRY_S:

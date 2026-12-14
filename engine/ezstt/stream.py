@@ -288,6 +288,9 @@ class StreamController:
                 return None
             if not s.stopping.is_set():
                 s.stopping.set()
+                with self.hub.cond:
+                    self.hub.live = False
+                    self.hub.cond.notify_all()
                 s.source.remove_tap(s.tap)
         worker.join(timeout=30)
         if worker.is_alive():

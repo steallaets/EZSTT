@@ -1,6 +1,6 @@
 """Supervisor check: killing the engine mid-run must auto-restart it.
 
-Launches the debug ezstt.exe, waits for the engine to come up, hard-kills the
+Launches the debug rechnik.exe, waits for the engine to come up, hard-kills the
 python engine process, and expects the supervisor to spawn a fresh engine
 (a second model load). Repeats once. The 3-strikes circuit breaker is NOT
 exercised here - it pops a blocking dialog, which has no place in automation.
@@ -20,7 +20,7 @@ from harness import children_named
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(ROOT)
-EXE = os.path.join(REPO, "src-tauri", "target", "debug", "ezstt.exe")
+EXE = os.path.join(REPO, "src-tauri", "target", "debug", "rechnik.exe")
 
 
 def fail(msg, proc=None):
@@ -77,7 +77,7 @@ def main():
             subprocess.run(["taskkill", "/PID", str(pids[0]), "/F"],
                            capture_output=True)
             # the supervisor should respawn: a fresh engine prints its banner
-            wait_for("EZSTT - local dictation", timeout=15)
+            wait_for("Rechnik - local dictation", timeout=15)
         print("\nPASS: engine auto-restarted after being killed (x2)")
     finally:
         subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],

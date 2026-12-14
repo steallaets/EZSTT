@@ -3,11 +3,10 @@ import base64
 import io
 import json
 import os
-from pathlib import Path
 import sys
 import tempfile
-import threading
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -19,7 +18,7 @@ with patch.dict(sys.modules, {"sounddevice": Mock(), "ezstt.hotkeys": Mock(),
     from ezstt import audio, config, models, network, stream, vault
     from ezstt.app import App
     from ezstt.forward import Forwarder
-    from ezstt.server import Server, ProtocolError, _require_id
+    from ezstt.server import ProtocolError, Server, _require_id
 
 MIC = "Набор микрофонов (Realtek(R) Audio)"
 
@@ -44,7 +43,7 @@ class EngineTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.enterContext(patch.dict(os.environ, EZSTT_DIR=temp.name))
+        self.enterContext(patch.dict(os.environ, RECHNIK_DIR=temp.name))
         self.path = self.root / "config.json"
         self.cfg = config.load_config(self.path)
         self.out = io.StringIO()
@@ -178,6 +177,18 @@ class EngineTests(unittest.TestCase):
         self.assertFalse(self.server.stream.live)
         self.assertTrue(mic._closed.is_set())
         self.assertFalse(mic.active)
+
+    def test_global_disable(self):
+        mic = self.source()
+        self.server.app = App(self.cfg, mic, Mock())
+        self.server.app._on_activate()
+        self.server._cmd_set_config({"mic_enabled": False})
+        self.assertTrue(mic._closed.is_set())
+        self.assertFalse(self.server.app.is_capturing)
+        with self.assertRaises(ProtocolError):
+            self.server._cmd_mic_preview({"on": True})
+        with self.assertRaises(ProtocolError):
+            self.server._cmd_stream_start({})
 
     def test_offline(self):
         self.assertTrue(self.cfg.offline_only)

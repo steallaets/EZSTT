@@ -1,10 +1,10 @@
-//! Spawns and supervises the Python engine sidecar (`ezstt-engine --serve`).
+//! Spawns and supervises the Python engine sidecar (`rechnik-engine --serve`).
 //!
 //! stdout carries the JSON-lines protocol: responses are routed back to the
 //! caller that issued the request id, events are forwarded to the webviews
 //! as a single "engine-event" Tauri event (and drive the tray). stderr is
 //! appended to %APPDATA%\EZSTT\logs\engine.log (the user-data dir shared
-//! with the engine; EZSTT_DIR overrides it for tests).
+//! with the engine; RECHNIK_DIR overrides it for tests).
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -22,8 +22,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// `resolved.transcripts_dir` from the engine's last config event: the
-/// engine owns the data-dir layout (dev vs installed vs EZSTT_DIR), so the
+/// engine owns the data-dir layout (dev vs installed vs RECHNIK_DIR), so the
 /// shell learns the folder from it rather than deriving its own.
+pub static OFFLINE: AtomicBool = AtomicBool::new(true);
 static TRANSCRIPTS_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 pub fn transcripts_dir() -> Option<PathBuf> {
@@ -129,7 +130,7 @@ impl Engine {
 
 /// What to run. Debug builds use the repo's venv directly (no PyInstaller in
 /// the dev loop); release builds run the bundled exe from the resource dir.
-/// EZSTT_ENGINE_CMD (a JSON array of argv strings) overrides both.
+/// Debug builds allow a test command via EZSTT_ENGINE_CMD.
 fn engine_command(app: &AppHandle) -> Result<Vec<String>, String> {
     #[cfg(debug_assertions)]
     if let Ok(raw) = std::env::var("EZSTT_ENGINE_CMD") {
@@ -156,7 +157,7 @@ fn engine_command(app: &AppHandle) -> Result<Vec<String>, String> {
             .path()
             .resource_dir()
             .map_err(|e| e.to_string())?
-            .join("engine/ezstt-engine.exe");
+            .join("engine/rechnik-engine.exe");
         Ok(vec![exe.to_string_lossy().into(), "--serve".into()])
     }
 }
@@ -317,6 +318,10 @@ fn run_once(app: &AppHandle, engine: &Arc<Engine>) -> Result<(), String> {
                     .unwrap_or("LOADING");
                 crate::tray::update(app, state);
                 let cfg = msg.get("config");
+                OFFLINE.store(
+                    msg["config"]["offline_only"].as_bool().unwrap_or(true),
+                    Ordering::SeqCst,
+                );
                 crate::tray::configure(app, msg["locale"] == "ru");
                 let placement = cfg
                     .and_then(|c| c.get("overlay_placement"))

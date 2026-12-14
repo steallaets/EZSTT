@@ -8,8 +8,8 @@ the release checklist in the README.
     engine\\.venv\\Scripts\\python tools\\update_manifest.py
 """
 
-import json
 import hashlib
+import json
 import time
 import urllib.request
 from pathlib import Path

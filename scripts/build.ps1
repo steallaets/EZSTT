@@ -34,7 +34,7 @@ try {
 Write-Host "== engine smoke test =="
 $smokeModel = "$repo\models\whisper-base-int8"
 if (-not $SkipSmoke -and (Test-Path $smokeModel)) {
-    & "$repo\engine\dist\ezstt-engine\ezstt-engine.exe" --transcribe "$repo\tests\test_phrase.wav" `
+    & "$repo\engine\dist\rechnik-engine\rechnik-engine.exe" --transcribe "$repo\tests\test_phrase.wav" `
         --model-dir $smokeModel --device CPU
     if ($LASTEXITCODE) { throw "engine smoke test failed" }
 } else {
@@ -43,7 +43,7 @@ if (-not $SkipSmoke -and (Test-Path $smokeModel)) {
 
 # -- 3) stage engine into Tauri resources -------------------------------------
 Write-Host "== staging engine into src-tauri\binaries =="
-robocopy "$repo\engine\dist\ezstt-engine" "$repo\src-tauri\binaries\engine" /MIR /NFL /NDL /NJH /NJS | Out-Null
+robocopy "$repo\engine\dist\rechnik-engine" "$repo\src-tauri\binaries\engine" /MIR /NFL /NDL /NJH /NJS | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)" }
 
 # -- 4) Tauri build (frontend + Rust + NSIS bundle) ----------------------------

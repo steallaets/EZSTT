@@ -42,6 +42,11 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $py -m pip check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:EZSTT_SKIP_MODEL = "1"
+          & $py tests/test_parakeet_decode.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $py tests/test_stream_decode.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $py tests/test_forward.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $py -m unittest discover -s tests -p "unit_*.py" -v

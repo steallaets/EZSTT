@@ -22,13 +22,14 @@ import urllib.request
 from pathlib import Path
 
 from ezstt import paths
-from .network import outbound
 from ezstt.transcriber import create_transcriber, is_model_dir, model_type
+
+from .network import outbound
 
 UNVERIFIED_MARKER = ".unverified"
 _EMBEDDED = Path(__file__).parent / "models_manifest.json"
 _CHUNK = 1 << 20
-_UA = {"User-Agent": "EZSTT"}
+_UA = {"User-Agent": "Rechnik"}
 
 
 _embedded_manifest: dict | None = None
@@ -212,7 +213,7 @@ class ModelManager:
             raise ValueError(f"SHA-256 mismatch for {f['name']}")
         size = int(f.get("size", 0))
         if size and written != size:
-            raise IOError(f"size mismatch for {f['name']}: got {written}, want {size}")
+            raise ValueError(f"size mismatch for {f['name']}: got {written}, want {size}")
 
     # -- verification ------------------------------------------------------------
 
