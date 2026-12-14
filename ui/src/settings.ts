@@ -355,13 +355,34 @@ function iconButton(cls: string, label: string, svg: string, run: () => Promise<
   return btn;
 }
 
+function askUser(question: string): Promise<boolean> {
+  const dialog = $<HTMLDialogElement>("decision");
+  if (dialog.open || document.hidden) return Promise.resolve(false);
+  $("question").textContent = question;
+  dialog.returnValue = "cancel";
+  return new Promise(resolve => {
+    dialog.addEventListener("close", () => {
+      resolve(!document.hidden && dialog.returnValue === "accept");
+    }, { once: true });
+    dialog.showModal();
+  });
+}
+
 const deleteButton = (id: string) =>
   iconButton("icon-danger", "Delete model", TRASH_SVG,
-    async () => { if (confirm(t("Delete this model from disk?"))) await engineRequest("delete_model", { id }); });
+    async () => {
+      if (await askUser(t("Delete this model from disk?") + " " + id)) {
+        await engineRequest("delete_model", { id });
+      }
+    });
 
 const downloadButton = (id: string) =>
   iconButton("icon-accent", "Download model", DOWNLOAD_SVG,
-    async () => { if (confirm(t("Internet required. Download this model from Hugging Face now?"))) await engineRequest("download_model", { id, confirmed: true }); });
+    async () => {
+      if (await askUser(t("Internet required. Download this model from Hugging Face now?") + " " + id)) {
+        await engineRequest("download_model", { id, confirmed: true });
+      }
+    });
 
 async function refreshModels() {
   let models: ModelEntry[];
@@ -917,7 +938,11 @@ function setPreview(on: boolean) {
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) setPreview(false);
+  if (document.hidden) {
+    const dialog = $<HTMLDialogElement>("decision");
+    if (dialog.open) dialog.close("cancel");
+    setPreview(false);
+  }
 });
 
 onEngineEvent((e) => {
@@ -1033,7 +1058,7 @@ async function testMic(calibrate: boolean) {
     await stopTest();
     const result = await engineRequest<{threshold:number}>("calibrate", {noise, speech});
     if (!document.hidden && generation === run + 1 &&
-        confirm(t("Apply RMS threshold") + " " + result.threshold + "?")) threshold(result.threshold);
+        await askUser(t("Apply RMS threshold") + " " + result.threshold + "?")) threshold(result.threshold);
   } catch (e) {
     if (generation === run) await stopTest();
     showError(e as EngineError);

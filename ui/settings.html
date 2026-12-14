@@ -8,6 +8,15 @@
     <link rel="stylesheet" href="/src/settings.css" />
   </head>
   <body>
+    <dialog id="decision" aria-labelledby="question">
+      <form method="dialog">
+        <p id="question"></p>
+        <div class="actions">
+          <button value="cancel" autofocus>Cancel</button>
+          <button value="accept">Confirm</button>
+        </div>
+      </form>
+    </dialog>
 
     <svg style="display: none" aria-hidden="true">
       <symbol id="mic-icon" viewBox="0 0 24 24"><path d="M4 10v4m4-7v10m4-13v16m4-12v8m4-6v4" stroke="var(--accent)" stroke-width="2.6" stroke-linecap="round"/></symbol>

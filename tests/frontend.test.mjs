@@ -34,7 +34,27 @@ test("every settings tab and hard-coded control has a matching element", () => {
 });
 
 test("model downloads require confirmation and preview is explicit", () => {
-  assert.match(settings, /confirm\(t\("Internet required/);
+  assert.match(settings, /await askUser\(t\("Internet required/);
   assert.doesNotMatch(settings,/setPreview\(!document.hidden/);
   assert.match(settings,/confirmed: true/);
+});
+
+test("consent waits for an explicit choice and resets on every opening", async () => {
+  const fn = settings.slice(settings.indexOf("function askUser("),settings.indexOf("const deleteButton"));
+  const code = ts.transpileModule(fn,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  const dialog = {
+    showModal() { this.open = true; },
+    addEventListener(_,callback) { this.finish = callback; },
+    close(value) { this.open = false; if(value) this.returnValue = value; this.finish(); }
+  };
+  const ask = new Function("$","document",code + "\nreturn askUser;")(id=>id==="decision"?dialog:{}, {hidden:false});
+  const first = ask("download?");
+  assert.equal(dialog.open,true);
+  assert.equal(await ask("duplicate"),false);
+  dialog.close("accept");
+  assert.equal(await first,true);
+  const second = ask("delete?");
+  dialog.close();
+  assert.equal(await second,false);
+  assert.doesNotMatch(settings, /\bconfirm\(/);
 });

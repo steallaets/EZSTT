@@ -1,5 +1,6 @@
 """Device-free tests. No Windows keyboard hooks, model downloads or user profiles."""
 import base64
+import importlib.util
 import io
 import json
 import os
@@ -65,10 +66,45 @@ class EngineTests(unittest.TestCase):
     def test_unicode_ipc_restart(self):
         data = json.dumps(dict(id=1, cmd="set_config", params={"input_device": MIC}),
                           ensure_ascii=False).encode()
-        with patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(data), encoding="utf-8")):
+        damaged = json.loads(data.decode("cp1251"))["params"]["input_device"]
+        self.assertTrue(damaged.startswith("\u0420\u045c\u0420\u00b0\u0420\u00b1"))
+        main_path = Path(__file__).resolve().parents[1] / "engine" / "main.py"
+        with patch.dict(sys.modules):
+            # Only load the entry point's definitions, never invoke main().
+            spec = importlib.util.spec_from_file_location("engine_entry", main_path)
+            entry = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(entry)
+        stdin = io.TextIOWrapper(io.BytesIO(data), encoding="cp1251")
+        stdout = io.TextIOWrapper(io.BytesIO(), encoding="cp1251")
+        stderr = io.TextIOWrapper(io.BytesIO(), encoding="cp1251")
+        with stdin, stdout, stderr, patch.multiple(sys, stdin=stdin, stdout=stdout, stderr=stderr):
+            entry._setup_stdio()
+            self.assertEqual(sys.stdout.encoding, "utf-8")
             self.server._stdin_loop()
         self.assertEqual(config.load_config(self.path).input_device, MIC)
-        self.assertEqual(json.loads(self.out.getvalue().splitlines()[-1])["result"]["config"]["input_device"], MIC)
+        response = json.loads(self.out.getvalue().splitlines()[-1])
+        self.assertEqual(response["result"]["config"]["input_device"], MIC)
+
+    def test_capture_error(self):
+        mic = self.source()
+        app = App(self.cfg, mic, Mock())
+        self.server.app = app
+        app.subscribe(self.server._on_state)
+        self.factory.side_effect = OSError("unavailable")
+        app._on_activate()
+        self.assertFalse(app.is_capturing)
+        self.assertFalse(mic.active)
+        self.assertEqual(self.server._state, "ERROR")
+
+    def test_stream_open_error(self):
+        mic = self.source()
+        self.server.app = App(self.cfg, mic, Mock(spec=["device", "transcribe"], device="CPU"))
+        self.factory.side_effect = OSError("unavailable")
+        with self.assertRaises(ProtocolError):
+            self.server._cmd_stream_start({})
+        self.assertFalse(self.server.stream.live)
+        self.assertFalse(mic._wanted())
+        self.assertEqual(self.server._state, "ERROR")
 
     def test_device_repair(self):
         self.assertEqual(audio.resolve_input_device(MIC.encode().decode("cp1251")), 7)

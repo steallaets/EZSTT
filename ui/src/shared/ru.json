@@ -176,5 +176,7 @@
   "engine stopped, restarting…": "Движок остановлен, перезапуск…",
   "engine keeps crashing, not restarting": "Повторный сбой движка. Автоматический перезапуск остановлен.",
   "Disable Offline Only first": "Сначала отключите автономный режим",
-  "Could not save microphone settings": "Не удалось сохранить настройки микрофона"
+  "Could not save microphone settings": "Не удалось сохранить настройки микрофона",
+  "Cancel": "Отмена",
+  "Confirm": "Подтвердить"
 }

@@ -1255,3 +1255,10 @@ button.danger:hover {
 #diagnostics span, #mic-info { overflow-wrap:anywhere; user-select:text; }
 #diagnostics .row { justify-content:space-between; gap:18px; }
 .sidebar { overflow-y:auto; }
+#decision {
+  margin:auto; max-width:min(420px, 90vw); padding:22px; border-radius:14px;
+  background:var(--raised); color:var(--text); border:1px solid var(--border);
+}
+#decision::backdrop { background:rgba(0,0,0,.62); }
+#decision .actions { justify-content:flex-end; margin:20px 0 0; }
+#decision button[value="accept"] { background:var(--accent); color:var(--on-accent); }
