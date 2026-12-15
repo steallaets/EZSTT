@@ -1,4 +1,5 @@
 {
+  "Microphone start failed (-9999). Restart the engine and test the selected input.": "Не удалось запустить микрофон (-9999). Перезапустите движок и проверьте выбранное устройство.",
   "General": "Общие",
   "Audio": "Микрофон",
   "Models": "Модели",

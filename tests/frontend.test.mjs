@@ -18,7 +18,10 @@ test("Russian and English with independent recognition language", () => {
     "Models","Output","About","Quit Rechnik","Pause dictation","Calibrate","NO_MODEL"]) {
     assert.match(api.t(label), /[А-Яа-я]/);
   }
+  const hostError = "microphone: Error starting stream: Unanticipated host error [PaErrorCode -9999]";
+  assert.match(api.message(hostError), /запустить микрофон .*9999/);
   api.selectLanguage("en");
+  assert.match(api.message(hostError), /Microphone start failed .*9999/);
   assert.equal(api.t("Audio"),"Audio");
   api.selectLanguage("ru");
   assert.equal(api.t("Audio"),"Микрофон");

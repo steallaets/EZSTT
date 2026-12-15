@@ -15,6 +15,9 @@ export function t(text: string) {
   return catalogs[current]?.[text] ?? text;
 }
 export function message(text: string): string {
+  if (/Error (starting|opening Input) stream|WdmSyncIoctl/i.test(text) && text.includes("-9999")) {
+    return t("Microphone start failed (-9999). Restart the engine and test the selected input.");
+  }
   if (current !== "ru") return text;
   if (t(text) !== text) return t(text);
   if (text.includes("SHA-256")) return "Ошибка проверки SHA-256. Модель не загружена. " + text.split(": ").pop();

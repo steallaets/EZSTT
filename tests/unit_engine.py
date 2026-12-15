@@ -145,6 +145,44 @@ class EngineTests(unittest.TestCase):
         mic.set_monitor(False)
         self.assertTrue(handle.closed)
 
+    def test_preview_then_hotkey_host_failure(self):
+        import threading
+        mic = self.source(device=MIC)
+        owners = []
+        streams = []
+
+        def create(**options):
+            owners.append(threading.current_thread())
+            handle = Input(**options)
+            streams.append(handle)
+            if len(streams) == 2:
+                handle.start = Mock(side_effect=OSError("Error starting stream", -9999))
+            return handle
+
+        self.factory.side_effect = create
+        mic.set_monitor(True)
+        mic.set_monitor(False)
+        app = App(self.cfg, mic, Mock())
+        hook = threading.Thread(target=app._on_activate)
+        hook.start()
+        hook.join(3)
+        self.assertTrue(mic.active)
+        app.cancel()
+        mic.close()
+        self.assertEqual(owners, [mic._owner] * 3)
+        self.assertFalse(mic._owner.is_alive())
+        self.assertTrue(all(s.closed for s in streams))
+        self.assertEqual([c.kwargs["device"] for c in self.factory.call_args_list], [7]*3)
+
+    def test_persistent_host_failure(self):
+        mic = self.source()
+        self.factory.side_effect = OSError("Error starting stream", -9999)
+        with self.assertRaises(OSError):
+            mic.start()
+        self.assertEqual(self.factory.call_count, 2)
+        self.assertFalse(mic.active)
+        self.assertFalse(mic._wanted())
+
     def test_capture(self):
         mic = self.source()
         mic.start()

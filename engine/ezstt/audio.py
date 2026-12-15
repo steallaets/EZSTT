@@ -1,5 +1,8 @@
 """Microphone capture: 16 kHz mono float32, buffered only while active."""
 
+import sys
+import queue
+from concurrent.futures import Future
 import threading
 import time
 import wave
@@ -17,8 +20,18 @@ _WATCHDOG_TICK_S = 1.0
 def serialized(fn):
     @wraps(fn)
     def call(self, *args, **kwargs):
-        with self._io:
+        if threading.current_thread() is self._owner:
             return fn(self, *args, **kwargs)
+        with self._io:
+            if self._closed.is_set():
+                return fn(self, *args, **kwargs)
+            result = Future()
+            self._requests.put((result, fn, args, kwargs))
+            try:
+                return result.result()
+            finally:
+                if self._closed.is_set():
+                    self._owner.join()
     return call
 
 
@@ -66,6 +79,9 @@ class MicSource:
         self._reopen_failures = 0  # consecutive failed reopens (log dedupe)
         self._reopen_err = None
         self._reopen_logged_at = 0.0
+        self._requests = queue.SimpleQueue()
+        self._owner = threading.Thread(target=self._audio_loop, name="mic-io", daemon=True)
+        self._owner.start()
         if keep_open:
             try:
                 self._stream = self._open_stream()
@@ -74,7 +90,6 @@ class MicSource:
                 self.error = str(e)
                 print(f"[audio] open failed: {e}; retrying in the background")
                 self._last_frame = time.monotonic()  # arm the retry backoff
-        threading.Thread(target=self._watchdog, daemon=True).start()
 
     @classmethod
     def from_config(cls, cfg) -> "MicSource":
@@ -94,28 +109,36 @@ class MicSource:
         except Exception:
             return False
 
+    @serialized
     def _open_stream(self):
         if self._closed.is_set():
             raise RuntimeError("Microphone closed")
+        if self._com_error:
+            raise RuntimeError(self._com_error)
         try:
             self._resolve()
         except Exception as exc:
             self.error = str(exc)
             self.name = None
             raise
-        stream = sd.InputStream(
-            samplerate=self.sample_rate,
-            channels=1,
-            dtype="float32",
-            device=self.device,
-            callback=self._callback,
-            extra_settings=_wasapi_extra(self.device),
-        )
-        try:
-            stream.start()
-        except Exception:
-            stream.close()
-            raise
+        # Retry a transient host failure once, on exactly the same endpoint.
+        for attempt in range(2):
+            try:
+                stream = sd.InputStream(
+                    samplerate=self.sample_rate, channels=1, dtype="float32",
+                    device=self.device, callback=self._callback,
+                    extra_settings=_wasapi_extra(self.device),
+                )
+                try:
+                    stream.start()
+                except Exception:
+                    stream.close()
+                    raise
+                break
+            except Exception as exc:
+                if attempt or exc.args[1:2] != (-9999,):
+                    raise
+                time.sleep(0.1)
         self.error = None
         self._last_frame = time.monotonic()  # fresh grace period for callbacks
         return stream
@@ -172,14 +195,39 @@ class MicSource:
             finally:
                 stream.close()
 
-    def _watchdog(self):
-        # sole caller of _ensure_alive: single writer for stream swaps, and
-        # never the hook thread (a reopen costs 100-300 ms of device I/O)
-        while not self._closed.wait(_WATCHDOG_TICK_S):
+    def _audio_loop(self):
+        # Preview, hotkeys and recovery must share one COM-initialized thread.
+        com = None
+        self._com_error = None
+        if sys.platform == "win32":
             try:
-                self._ensure_alive()
-            except Exception as e:
-                print(f"[audio] watchdog: {e}")
+                import ctypes
+                ole = ctypes.OleDLL("ole32")
+                ole.CoInitializeEx(None, 0)  # COINIT_MULTITHREADED
+                com = ole
+            except OSError as exc:
+                self._com_error = str(exc)
+        try:
+            while not self._closed.is_set():
+                try:
+                    result, fn, args, kwargs = self._requests.get(timeout=_WATCHDOG_TICK_S)
+                except queue.Empty:
+                    try:
+                        self._ensure_alive()
+                    except Exception as exc:
+                        print(f"[audio] watchdog: {exc}")
+                    continue
+                try:
+                    result.set_result(fn(self, *args, **kwargs))
+                except BaseException as exc:
+                    result.set_exception(exc)
+                finally:
+                    # Avoid retaining the last recording while the queue is idle.
+                    del result, fn, args, kwargs
+        finally:
+            if com:
+                com.CoUninitialize.restype = None
+                com.CoUninitialize()
 
     @serialized
     def _ensure_alive(self):
