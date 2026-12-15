@@ -1,18 +1,26 @@
 # Rechnik
 
-[Русская инструкция](README.ru.md) · [Build](docs/BUILD.md) · [Tests](docs/TESTING.md)
+**English** · [Русская инструкция](README.ru.md) · [Build](docs/BUILD.md) · [Tests](docs/TESTING.md)
 
-Rechnik (Речник) is an independent Windows x64 dictation app based on
-[Aurick's EZSTT](https://github.com/aurickk/EZSTT). This fork has its own
-identity and artwork and is unaffiliated with the original developer.
+Rechnik (Речник) turns speech into text on Windows 11 x64. Hold **Right Ctrl**
+to dictate into the active text field. Recognition runs locally on your CPU
+or Intel NPU. Once you have a model, you can dictate without an internet
+connection. **Offline Only** is enabled by default.
 
-## Start here
+**[Download Rechnik 1.2.1 for Windows x64](https://github.com/steallaets/EZSTT/releases/download/v1.2.1/Rechnik_1.2.1_x64-setup.exe)** · [SHA-256](https://github.com/steallaets/EZSTT/releases/download/v1.2.1/Rechnik_1.2.1_x64-setup.exe.sha256) · [Release notes](https://github.com/steallaets/EZSTT/releases/tag/v1.2.1)
 
-1. Use Windows 11 x64 with WebView2 and a working input. For NPU inference
-   install the appropriate Intel NPU driver. CPU inference is also available.
-2. Exit the original application from the tray to avoid competing hotkeys.
-   Build locally or download the **Rechnik-Windows-x64** artifact from a
-   successful [Windows build](docs/BUILD.md). Check the SHA-256 before running setup.
+Rechnik is an independent fork of
+[Aurick's EZSTT](https://github.com/aurickk/EZSTT) with its own name and artwork.
+It is unaffiliated with the original developer.
+
+## Install and start dictating
+
+1. Make sure WebView2 is installed. For Intel NPU inference, install the
+   appropriate Intel NPU driver. You can also use the CPU.
+2. Download the installer and checksum above. In PowerShell, run
+   `Get-FileHash .\Rechnik_1.2.1_x64-setup.exe -Algorithm SHA256` in your
+   download folder. Check that the hash matches the one in the checksum file.
+   Quit any running copy of Rechnik or EZSTT from the tray before running setup.
 3. Choose a processor in **Models**. Select a download and confirm internet
    use for that model. You can also copy an existing compatible model folder to
    `%APPDATA%\Rechnik\models\<manifest-id>` while the app is closed.

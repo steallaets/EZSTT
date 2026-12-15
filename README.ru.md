@@ -1,5 +1,7 @@
 # Речник (Rechnik)
 
+[English](README.md) · **Русский** · [Скачать версию 1.2.1 для Windows x64](https://github.com/steallaets/EZSTT/releases/download/v1.2.1/Rechnik_1.2.1_x64-setup.exe) · [SHA-256](https://github.com/steallaets/EZSTT/releases/download/v1.2.1/Rechnik_1.2.1_x64-setup.exe.sha256)
+
 Независимый форк [EZSTT](https://github.com/aurickk/EZSTT) для локальной диктовки на Windows 11 x64. Основан на коде Aurick по [лицензии MIT](LICENSE). У форка своё оформление. Оригинальный автор не отвечает за эту сборку. Сведения об исходной графике и её лицензии сохранены в [README](README.md#license).
 
 ## Установка и первый запуск
