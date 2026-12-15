@@ -25,6 +25,12 @@ identity and artwork and is unaffiliated with the original developer.
    starts and stops on successive presses. Escape cancels a live dictation.
    Mouse4/Mouse5 use the side buttons and may also trigger application shortcuts.
 
+## Security and privacy checks
+
+[Synthetic engine tests](tests/unit_engine.py) cover microphone release after preview and cancellation with keep-open disabled, a single retry on the same input for host error -9999, and persistent start failure. They check Offline Only restrictions on forwarding and Python network calls, rejection of HTTP forwarding URLs, prevention of transcript replay, rejection of modified model files and preservation of settings on failed secret migration. Windows CI also exercises DPAPI with a synthetic string.
+
+[Reproduce the checks](docs/TESTING.md) or see [Windows CI results](https://github.com/steallaets/EZSTT/actions/workflows/windows.yml). Physical devices, NPU inference and traffic from the installed application require separate testing. Compare the installer SHA-256 with the release checksum to detect corruption. This does not authenticate the publisher.
+
 ## Controls
 
 **Audio** lets you select an exact input or the system default. If an input

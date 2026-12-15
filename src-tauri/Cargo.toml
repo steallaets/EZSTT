@@ -1,6 +1,6 @@
 [package]
 name = "rechnik"
-version = "1.2.0"
+version = "1.2.1"
 description = "Push-to-talk dictation on the Intel NPU"
 authors = ["Rechnik contributors", "Aurick (original EZSTT)"]
 license = "MIT"

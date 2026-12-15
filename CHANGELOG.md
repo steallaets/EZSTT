@@ -1,6 +1,12 @@
 # Rechnik
 
-## Unreleased · based on EZSTT 1.2.0
+## 1.2.1
+
+- Use one COM-initialized thread for microphone preview, recording and recovery.
+- Retry host error -9999 once on the same input and show a localized recovery hint.
+- Add synthetic tests for transient and persistent start failures and document security checks.
+
+## 1.2.0 · based on EZSTT 1.2.0
 
 - Separate Windows identity, installer, artwork and data directory.
 - Explicit microphone preview, sensitivity, calibration and access controls.
